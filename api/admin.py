@@ -3,6 +3,8 @@ from django.contrib import admin
 from django_q import models as q_models
 from django_q import admin as q_admin
 
+from api.models import *
+
 
 class ReadOnly(admin.ModelAdmin):
     def has_change_permission(self, request, obj=None):
@@ -43,6 +45,103 @@ class ChildClassAdmin(q_admin.TaskAdmin, ReadOnly):
 
 @admin.register(q_models.Schedule)
 class ChildClassAdmin(q_admin.ScheduleAdmin):
-    list_display = ["func", "schedule_type", "last_run", "success"]
-    list_display_links = ["func"]
-    fields = ["name", "func", "schedule_type"]
+    list_display = ["name", "schedule_type", "last_run", "success"]
+    list_display_links = ["name"]
+    fields = ["name", "func", "schedule_type", "minutes"]
+
+
+class ProjectOrganizationInline(admin.TabularInline):
+    model = ProjectOrganization
+    extra = 0
+
+
+class ProjectArticlesInline(admin.TabularInline):
+    model = Article
+    extra = 0
+    fields = ["title", "authors", "doi"]
+
+
+@admin.register(Project)
+class ProjectAdmin(ReadOnly):
+    search_fields = ["title"]
+    list_display = ["title", "start_date", "source"]
+    list_filter = ["source"]
+    fields = [
+        "title",
+        "start_date",
+        "end_date",
+        "total_cost",
+        "objective",
+        "url",
+        "source",
+        "source_id",
+    ]
+
+    inlines = [ProjectOrganizationInline, ProjectArticlesInline]
+
+
+@admin.register(Organization)
+class OrganizationAdmin(ReadOnly):
+    search_fields = ["name", "country", "city", "postcode", "street"]
+    list_display = ["name", "country", "city", "postcode", "street"]
+    list_filter = ["country"]
+    fields = [
+        "name",
+        "url",
+        "country",
+        "city",
+        "postcode",
+        "street",
+        "source",
+        "source_id",
+    ]
+
+    inlines = [ProjectOrganizationInline]
+
+
+@admin.register(EscoSkill)
+class EscoSkillAdmin(ReadOnly):
+    search_fields = ["label", "alternative_labels"]
+    list_display = ["id", "label"]
+
+
+@admin.register(Article)
+class ArticleAdmin(ReadOnly):
+    search_fields = ["title", "summary"]
+    list_display = ["title", "source", "source_id"]
+    list_filter = ["source"]
+
+
+@admin.register(Course)
+class CourseAdmin(ReadOnly):
+    search_fields = ["title", "description"]
+    list_display = ["title", "source", "source_id"]
+    list_filter = ["source"]
+
+
+@admin.register(Job)
+class JobAdmin(ReadOnly):
+    search_fields = ["title", "description"]
+    list_display = ["title", "source", "source_id"]
+    list_filter = ["source"]
+
+
+@admin.register(Profile)
+class ProfileAdmin(ReadOnly):
+    search_fields = ["full_name"]
+    list_display = ["full_name", "source", "source_id"]
+    list_filter = ["source"]
+
+
+@admin.register(LawPublication)
+class LawPublicationAdmin(ReadOnly):
+    search_fields = ["title", "authors", "summary"]
+    list_display = ["title", "source", "source_id"]
+    list_filter = ["source"]
+
+
+@admin.register(LawPolicy)
+class LawPolicyAdmin(ReadOnly):
+    search_fields = ["title", "authors", "summary"]
+    list_display = ["title", "source", "source_id"]
+    list_filter = ["source"]
