@@ -378,16 +378,22 @@ class Profile(models.Model):
             "source_id",
         )
 
-    full_name = models.CharField(max_length=255, help_text="Name of the user.")
-    location = models.CharField(max_length=255, help_text="Location of the user.")
+    full_name = models.CharField(
+        null=True, blank=True, max_length=255, help_text="Name of the user."
+    )
+    location = models.CharField(
+        null=True, blank=True, max_length=255, help_text="Location of the user."
+    )
     content = models.TextField(
         null=True, blank=True, help_text="The content of the user's profile."
     )
-    occupation = models.CharField(max_length=255, help_text="Occupation of the user.")
+    occupation = models.CharField(
+        null=True, blank=True, max_length=255, help_text="Occupation of the user."
+    )
     url = models.URLField(
-        max_length=1024,
         null=True,
         blank=True,
+        max_length=1024,
         help_text="The URL of the user's profile.",
     )
     source = models.CharField(
@@ -395,9 +401,9 @@ class Profile(models.Model):
         help_text="Source of the profile, from where information was retrieved (e.g LinkedIn, StackOverflow...)",
     )
     source_id = models.CharField(
-        max_length=255,
         null=True,
         blank=True,
+        max_length=255,
         help_text="ID of the profile in the source database",
     )
 
@@ -525,3 +531,11 @@ class LawPublicationSkill(models.Model):
 
     def __str__(self):
         return f"{self.skill.label} - {self.law_publication.title}"
+
+
+class KeyValue(models.Model):
+    key = models.CharField(max_length=255, unique=True)
+    value = models.TextField()
+
+    def __str__(self):
+        return f"{self.key}: {self.value}"

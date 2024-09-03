@@ -145,3 +145,9 @@ class LawPolicyAdmin(ReadOnly):
     search_fields = ["title", "authors", "summary"]
     list_display = ["title", "source", "source_id"]
     list_filter = ["source"]
+
+
+@admin.register(KeyValue)
+class KeyValueAdmin(ReadOnly):
+    search_fields = ["key", "value"]
+    list_display = ["key", "value"]
