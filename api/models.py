@@ -188,7 +188,7 @@ class Article(models.Model):
         null=True,
         blank=True,
         default=None,
-        help_text="Description / summary of the article",
+        help_text="Description / Abstract / Summary of the article",
     )
     publication_date = models.DateField(
         null=True,
