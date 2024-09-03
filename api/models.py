@@ -49,6 +49,12 @@ class EscoSkill(models.Model):
 
 
 class Project(models.Model):
+    class Meta:
+        unique_together = (
+            "source",
+            "source_id",
+        )
+
     title = models.CharField(max_length=1024, help_text="Title of the project")
     start_date = models.DateField(
         help_text="Start date of the project", null=True, blank=True
@@ -102,6 +108,12 @@ class ProjectSkill(models.Model):
 
 
 class Organization(models.Model):
+    class Meta:
+        unique_together = (
+            "source",
+            "source_id",
+        )
+
     name = models.CharField(max_length=255, help_text="Name of the organization")
     url = models.URLField(
         max_length=1024,
@@ -165,6 +177,12 @@ class ProjectOrganization(models.Model):
 
 
 class Article(models.Model):
+    class Meta:
+        unique_together = (
+            "source",
+            "source_id",
+        )
+
     title = models.CharField(max_length=1024, help_text="Title of the article")
     summary = models.TextField(
         null=True,
@@ -248,6 +266,12 @@ class ArticleSkill(models.Model):
 
 
 class Course(models.Model):
+    class Meta:
+        unique_together = (
+            "source",
+            "source_id",
+        )
+
     title = models.CharField(max_length=255, help_text="Title of the course")
     description = models.TextField(
         null=True, blank=True, help_text="Description of the course"
@@ -259,6 +283,7 @@ class Course(models.Model):
         validators=[MinValueValidator(0), MaxValueValidator(10)],
         help_text="Rating of the course (0-10)",
     )
+    price = models.FloatField(null=True, blank=True, help_text="Price of the course")
     url = models.URLField(max_length=1024, help_text="URL of the course")
     source = models.CharField(
         max_length=255,
@@ -294,6 +319,12 @@ class CourseSkill(models.Model):
 
 
 class Job(models.Model):
+    class Meta:
+        unique_together = (
+            "source",
+            "source_id",
+        )
+
     organization = models.ForeignKey(
         Organization,
         on_delete=models.CASCADE,
@@ -341,6 +372,12 @@ class JobSkill(models.Model):
 
 
 class Profile(models.Model):
+    class Meta:
+        unique_together = (
+            "source",
+            "source_id",
+        )
+
     full_name = models.CharField(max_length=255, help_text="Name of the user.")
     location = models.CharField(max_length=255, help_text="Location of the user.")
     content = models.TextField(
@@ -386,6 +423,10 @@ class ProfileSkill(models.Model):
 class LawPolicy(models.Model):
     class Meta:
         verbose_name_plural = "Law policies"
+        unique_together = (
+            "source",
+            "source_id",
+        )
 
     title = models.CharField(max_length=255, help_text="Title of the law/policy")
     summary = models.TextField(
@@ -431,6 +472,12 @@ class LawPolicySkill(models.Model):
 
 
 class LawPublication(models.Model):
+    class Meta:
+        unique_together = (
+            "source",
+            "source_id",
+        )
+
     title = models.CharField(max_length=255, help_text="Title of the law publication")
     authors = models.TextField(
         null=True, blank=True, help_text="Authors of the law publication"

@@ -1,4 +1,5 @@
-from typing import List, Dict, Literal, Union
+from typing import List, Dict, Generator, Literal, Union
+import itertools
 import zipfile
 import os
 
@@ -47,24 +48,6 @@ def decompress_file(filename: str, exclude: List[str] = []) -> str:
                 z.extract(name, directory)
         os.remove(filename)
         return directory
-
-
-def treat_na_dates(df: pd.DataFrame, date_columns: List[str]) -> pd.DataFrame:
-    """
-    This function makes na values None in a date column of a dataframe so that it can be inserted into the database.
-
-    Args:
-        df (pd.DataFrame): The dataframe to treat.
-        date_columns (List[str]): the name of the date columns to treat.
-
-    Returns:
-        pd.DataFrame: The treated dataframe.
-    """
-
-    for column in date_columns:
-        df.loc[df[column].isna(), column] = None
-
-    return df
 
 
 def extract_skills_nesta(
