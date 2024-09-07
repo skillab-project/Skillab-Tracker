@@ -123,6 +123,7 @@ def get_new_courses():
     """
     This function gets the latest 10k courses from Udemy and inserts them into the database.
     Courses ordering is broken in the Udemy API, so this routine won't work. A request has been made to fix it.
+    (Not much hope because affiliation API isn't as popular as business API)
     """
 
     udemy = _setup_udemy()

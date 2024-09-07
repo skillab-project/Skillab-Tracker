@@ -5,7 +5,7 @@ import pandas as pd
 import numpy as np
 
 from api.models import Project, Organization, ProjectOrganization, Article
-from .helpers import download_file, decompress_file, treat_na_dates
+from .helpers import download_file, decompress_file
 
 
 SOURCE = "cordis"

@@ -50,10 +50,11 @@ class EscoSkill(models.Model):
 
 class Project(models.Model):
     class Meta:
-        unique_together = (
-            "source",
-            "source_id",
-        )
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "source_id"], name="unique_source_project"
+            )
+        ]
 
     title = models.CharField(max_length=1024, help_text="Title of the project")
     start_date = models.DateField(
@@ -109,10 +110,11 @@ class ProjectSkill(models.Model):
 
 class Organization(models.Model):
     class Meta:
-        unique_together = (
-            "source",
-            "source_id",
-        )
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "source_id"], name="unique_source_organization"
+            )
+        ]
 
     name = models.CharField(max_length=255, help_text="Name of the organization")
     url = models.URLField(
@@ -178,10 +180,11 @@ class ProjectOrganization(models.Model):
 
 class Article(models.Model):
     class Meta:
-        unique_together = (
-            "source",
-            "source_id",
-        )
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "source_id"], name="unique_source_article"
+            )
+        ]
 
     title = models.CharField(max_length=1024, help_text="Title of the article")
     summary = models.TextField(
@@ -267,10 +270,11 @@ class ArticleSkill(models.Model):
 
 class Course(models.Model):
     class Meta:
-        unique_together = (
-            "source",
-            "source_id",
-        )
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "source_id"], name="unique_source_course"
+            )
+        ]
 
     title = models.CharField(max_length=255, help_text="Title of the course")
     description = models.TextField(
@@ -320,10 +324,11 @@ class CourseSkill(models.Model):
 
 class Job(models.Model):
     class Meta:
-        unique_together = (
-            "source",
-            "source_id",
-        )
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "source_id"], name="unique_source_job"
+            )
+        ]
 
     organization = models.ForeignKey(
         Organization,
@@ -373,10 +378,11 @@ class JobSkill(models.Model):
 
 class Profile(models.Model):
     class Meta:
-        unique_together = (
-            "source",
-            "source_id",
-        )
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "source_id"], name="unique_source_profile"
+            )
+        ]
 
     full_name = models.CharField(
         null=True, blank=True, max_length=255, help_text="Name of the user."
@@ -429,12 +435,13 @@ class ProfileSkill(models.Model):
 class LawPolicy(models.Model):
     class Meta:
         verbose_name_plural = "Law policies"
-        unique_together = (
-            "source",
-            "source_id",
-        )
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "source_id"], name="unique_source_law_policy"
+            )
+        ]
 
-    title = models.CharField(max_length=255, help_text="Title of the law/policy")
+    title = models.CharField(max_length=2048, help_text="Title of the law/policy")
     summary = models.TextField(
         null=True, blank=True, help_text="Summary of the law/policy"
     )
@@ -447,6 +454,18 @@ class LawPolicy(models.Model):
     page_count = models.IntegerField(
         null=True, blank=True, help_text="Number of pages in the law/policy"
     )
+    type = models.CharField(
+        null=True,
+        blank=True,
+        max_length=1024,
+        help_text="Type of the law/policy",
+    )
+    url = models.URLField(
+        max_length=1024,
+        null=True,
+        blank=True,
+        help_text="URL of the law/policy",
+    )
     source = models.CharField(
         max_length=255,
         help_text="Source of the law/policy, from where information was retrieved (e.g open-europa, ...)",
@@ -458,6 +477,9 @@ class LawPolicy(models.Model):
         help_text="ID of the law/policy in the source database",
     )
 
+    def __str__(self):
+        return self.title
+    
 
 class LawPolicySkill(models.Model):
     law_policy = models.ForeignKey(
@@ -479,12 +501,13 @@ class LawPolicySkill(models.Model):
 
 class LawPublication(models.Model):
     class Meta:
-        unique_together = (
-            "source",
-            "source_id",
-        )
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "source_id"], name="unique_source_law_publication"
+            )
+        ]
 
-    title = models.CharField(max_length=255, help_text="Title of the law publication")
+    title = models.CharField(max_length=2048, help_text="Title of the law publication")
     authors = models.TextField(
         null=True, blank=True, help_text="Authors of the law publication"
     )

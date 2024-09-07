@@ -5,7 +5,7 @@ import os
 
 import pandas as pd
 import requests
-from ojd_daps_skills.extract_skills.extract_skills import SkillsExtractor
+# from ojd_daps_skills.extract_skills.extract_skills import SkillsExtractor
 
 
 skill_extractor = None  # Will be lazy loaded when needed to avoid long loading times
@@ -50,31 +50,31 @@ def decompress_file(filename: str, exclude: List[str] = []) -> str:
         return directory
 
 
-def extract_skills_nesta(
-    texts: Union[str, List[str]]
-) -> List[Union[Dict[Literal["ids"], Literal["skills"]], List[str]]]:
-    """
-    This function extracts skills from a given text or list of texts.
+# def extract_skills_nesta(
+#     texts: Union[str, List[str]]
+# ) -> List[Union[Dict[Literal["ids"], Literal["skills"]], List[str]]]:
+#     """
+#     This function extracts skills from a given text or list of texts.
 
-    Args:
-        texts (Union[str, List[str]]: The text or list of texts to extract skills from.
+#     Args:
+#         texts (Union[str, List[str]]: The text or list of texts to extract skills from.
 
-    Returns:
-      List[Union[Dict[Literal["ids"], Literal["skills"]], List[str]]]: A list of dictionaries containing the extracted skills and their IDs for each text.
-    """
+#     Returns:
+#       List[Union[Dict[Literal["ids"], Literal["skills"]], List[str]]]: A list of dictionaries containing the extracted skills and their IDs for each text.
+#     """
 
-    global skill_extractor
-    if skill_extractor is None:
-        skill_extractor = SkillsExtractor(taxonomy_name="esco")
+#     global skill_extractor
+#     if skill_extractor is None:
+#         skill_extractor = SkillsExtractor(taxonomy_name="esco")
 
-    data = []
-    for document in skill_extractor(texts):
-        mapped_skills = document._.mapped_skills
-        skills = []
-        ids = []
-        for skill in mapped_skills:
-            skills.append(skill["match_skill"])
-            ids.append(skill["match_id"])
-        data.append({"skills": skills, "ids": ids})
+#     data = []
+#     for document in skill_extractor(texts):
+#         mapped_skills = document._.mapped_skills
+#         skills = []
+#         ids = []
+#         for skill in mapped_skills:
+#             skills.append(skill["match_skill"])
+#             ids.append(skill["match_id"])
+#         data.append({"skills": skills, "ids": ids})
 
-    return data
+#     return data
