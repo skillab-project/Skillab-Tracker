@@ -61,6 +61,13 @@ class ProjectArticlesInline(admin.TabularInline):
     fields = ["title", "authors", "doi"]
 
 
+class OrganizationJobsInline(admin.TabularInline):
+    model = Job
+    extra = 0
+    fields = ["title", "upload_date"]
+    show_change_link = True
+
+
 @admin.register(Project)
 class ProjectAdmin(ReadOnly):
     search_fields = ["title"]
@@ -96,7 +103,7 @@ class OrganizationAdmin(ReadOnly):
         "source_id",
     ]
 
-    inlines = [ProjectOrganizationInline]
+    inlines = [ProjectOrganizationInline, OrganizationJobsInline]
 
 
 @admin.register(EscoSkill)

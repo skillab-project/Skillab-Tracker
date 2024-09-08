@@ -117,6 +117,11 @@ class Organization(models.Model):
         ]
 
     name = models.CharField(max_length=255, help_text="Name of the organization")
+    description = models.TextField(
+        null=True,
+        blank=True,
+        help_text="Description of the organization",
+    )
     url = models.URLField(
         max_length=1024,
         null=True,
@@ -334,6 +339,9 @@ class Job(models.Model):
         Organization,
         on_delete=models.CASCADE,
         related_name="jobs",
+        null=True,
+        blank=True,
+        help_text="The organization that the job is part of.",
     )
 
     title = models.CharField(max_length=255, help_text="Title of the job")
@@ -356,6 +364,9 @@ class Job(models.Model):
         blank=True,
         help_text="ID of the job in the source database",
     )
+
+    def __str__(self) :
+        return self.title
 
 
 class JobSkill(models.Model):
@@ -479,7 +490,7 @@ class LawPolicy(models.Model):
 
     def __str__(self):
         return self.title
-    
+
 
 class LawPolicySkill(models.Model):
     law_policy = models.ForeignKey(
