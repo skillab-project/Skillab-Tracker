@@ -534,8 +534,8 @@ class LawPublication(models.Model):
         blank=True,
         help_text="URL of the law publication",
     )
-    doi = models.CharField(
-        max_length=255, null=True, blank=True, help_text="DOI of the law publication"
+    isbn = models.CharField(
+        max_length=255, null=True, blank=True, help_text="ISBN of the law publication"
     )
     source = models.CharField(
         max_length=255,

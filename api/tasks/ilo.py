@@ -1,0 +1,183 @@
+from typing import Tuple, Dict, List
+from datetime import datetime, date
+import logging
+import re
+
+from bs4 import BeautifulSoup
+import requests
+
+from api.models import KeyValue, LawPublication
+
+
+SOURCE = "ILO"
+logger = logging.getLogger("debug")
+
+
+def _get_region_code_map() -> Dict[str, str]:
+    """
+    This function returns a dictionary mapping region names to region codes.
+
+    Returns:
+        Dict[str, str]: A dictionary mapping region names to region codes.
+    """
+
+    res = requests.get("https://www.ilo.org/search?search_api_fulltext=skill")
+    soup = BeautifulSoup(res.text, "html.parser")
+    return {
+        re.sub(r"\(\d+\)|\s+", "", region.text): region.get(
+            "data-drupal-facet-item-value"
+        )
+        for region in soup.select("ul[data-drupal-facet-id='ilo_regions_countries'] a")
+    }
+
+
+def _get_publication_links(
+    keyword: str, min_date: str, region_code: str, page: int = 1
+) -> Tuple[bool, List[str]]:
+    """
+    This function returns a list of publication links from the ILO website.
+
+    Args:
+        keyword (str): The keyword to search for.
+        min_date (str): The minimum date to search for.
+        region_code (str): The region code to search for.
+        page (int, optional): The page to fetch. Defaults to 1.
+
+    Returns:
+        Tuple[bool, List[str]]: A tuple containing a boolean indicating if there are more pages and a list of publication links.
+    """
+
+    res = requests.get(
+        "".join(
+            [
+                f"https://www.ilo.org/search?",
+                f"search_api_fulltext={keyword}",
+                f"&sort_by=ilo_date",
+                f"&f[0]=ilo_content_and_document_type:Publication",
+                f"&f[1]=language:en",
+                f"&f[2]=regions_countries:{region_code}",
+                f"&f[3]=ilo_date_facets:(min:{datetime.strptime(min_date, '%d/%m/%Y').timestamp()},max:)",
+                f"&page={page-1}",  # ILO uses 0-based indexing
+            ]
+        )
+    )
+
+    soup = BeautifulSoup(res.text, "html.parser")
+
+    pagination_element = soup.find("p", class_="ilo--pagination--page")
+    if pagination_element is None:
+        current_page = 1
+        max_page = 1
+    else:
+        current_page, max_page = [
+            int(v) for v in re.findall(r"\d+", pagination_element.text)
+        ]
+
+    return current_page < max_page, [
+        f"https://www.ilo.org{a.get('href')}"
+        for a in soup.find_all("a", class_="ilo--card--link")
+    ]
+
+
+def _get_publication(url: str) -> Dict[str, str]:
+    """
+    This function returns a dictionary containing the publication details.
+
+    Args:
+        url (str): The URL of the publication.
+
+    Returns:
+        Dict[str]: A dictionary containing the publication details.
+    """
+
+    res = requests.get(url)
+    soup = BeautifulSoup(res.text, "html.parser")
+
+    return {
+        # For some reason the title contains the social media
+        "title": re.sub(
+            r"\s+",
+            " ",
+            soup.find("h1", class_="ilo--hero-card--title")
+            .text.replace("Facebook", "")
+            .replace("Twitter", "")
+            .replace("Linkedin", ""),
+        ),
+        "authors": (
+            ", ".join([t.text for t in tags]).replace("\n", "").replace("\t", "")
+            if (
+                tags := soup.find_all(
+                    "li",
+                    id=lambda v: v and v.startswith("author"),
+                )
+            )
+            else None
+        ),
+        "publication_date": datetime.strptime(
+            soup.find("p", class_="ilo--card__type__data--content-copy").text,
+            "%d %B %Y",
+        ).strftime("%Y-%m-%d"),
+        # Combine intro and content into one
+        "summary": (
+            t.text if (t := soup.find("p", class_="ilo--hero-card--intro")) else ""
+        )
+        + (t.text if (t := soup.find("div", class_="ilo--richtext")) else ""),
+        "url": url,
+        "isbn": (
+            re.findall(r"\d+", t.text)[0]
+            if (
+                t := soup.find(
+                    "li",
+                    id=lambda v: v and v.startswith("reference"),
+                    text=lambda v: "ISBN" in v.text,
+                )
+            )
+            else None
+        ),
+        "source": SOURCE,
+        "source_id": url.replace("https://www.ilo.org/publications/", ""),
+    }
+
+
+def get_publications():
+    """
+    This function finds all the publications regarding "skill" in EU that became available
+    since the last time the function was called (initially all publications)
+    and inserts them into the database.
+    Takes around 20m to fetch all publications regarding "skill" in EU (around 500 - some duplicates among regions), depends on the server's mood.
+    """
+
+    code_map = _get_region_code_map()
+    with open("api/tasks/data/ilo_regions.json") as f:
+        region_codes = [code_map[region] for region in eval(f.read())]
+
+    last_time_called = KeyValue.objects.get_or_create(
+        key="ilo_last_time", defaults={"value": "01/01/1500"}
+    )[0].value
+
+    i = 0
+    for region_code in region_codes:
+        publications = []
+        has_next = True
+        page = 1
+
+        while has_next:
+            has_next, links = _get_publication_links(
+                "skill", last_time_called, region_code, page=page
+            )
+            publications += [_get_publication(link) for link in links]
+            page += 1
+
+        LawPublication.objects.bulk_create(
+            [LawPublication(**publication) for publication in publications],
+            ignore_conflicts=True,
+        )
+
+        logger.debug(
+            f"Inserted {len(publications)} results for region {region_code}. {page -1} pages fetched. Iteration {i} of {len(region_codes)}."
+        )
+        i += 1
+
+    KeyValue.objects.update(
+        key="ilo_last_time", value=date.today().strftime("%d/%m/%Y")
+    )
