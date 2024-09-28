@@ -6,30 +6,6 @@ from postgres_copy import CopyManager
 
 class EscoSkill(models.Model):
     id = models.CharField(max_length=255, primary_key=True)
-    skill_layer = models.IntegerField(
-        default=None,
-        null=True,
-        blank=True,
-        help_text="The layer of the skill in skill pillar",
-    )
-    language_layer = models.IntegerField(
-        default=None,
-        null=True,
-        blank=True,
-        help_text="The layer of the skill in language pillar",
-    )
-    knowledge_layer = models.IntegerField(
-        default=None,
-        null=True,
-        blank=True,
-        help_text="The layer of the skill in knowledge pillar",
-    )
-    transversal_layer = models.IntegerField(
-        default=None,
-        null=True,
-        blank=True,
-        help_text="The layer of the skill in travel pillar",
-    )
     label = models.CharField(
         max_length=255, null=True, blank=True, help_text="The label of the skill"
     )
@@ -38,10 +14,32 @@ class EscoSkill(models.Model):
         default=list,
         help_text="Alternative labels of the skill",
     )
-    ancestors = ArrayField(
-        models.CharField(max_length=255),
+    description = models.TextField(
+        null=True, blank=True, help_text="Description of the skill"
+    )
+    # Using JSON field because sub-arrays must have the same length in postgres array field
+    ancestors = models.JSONField(
+        help_text="The ancestors of the skill (list of lists of strings)",
+    )
+    knowledge_levels = ArrayField(
+        models.IntegerField(),
         default=list,
-        help_text="The ancestors of the skill",
+        help_text="The levels of the skill in knowledge paths",
+    )
+    language_levels = ArrayField(
+        models.IntegerField(),
+        default=list,
+        help_text="The levels of the skill in language paths",
+    )
+    skill_levels = ArrayField(
+        models.IntegerField(),
+        default=list,
+        help_text="The levels of the skill in skill paths",
+    )
+    traversal_levels = ArrayField(
+        models.IntegerField(),
+        default=list,
+        help_text="The levels of the skill in traversal paths",
     )
 
     def __str__(self):
@@ -365,7 +363,7 @@ class Job(models.Model):
         help_text="ID of the job in the source database",
     )
 
-    def __str__(self) :
+    def __str__(self):
         return self.title
 
 
