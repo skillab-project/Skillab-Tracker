@@ -68,6 +68,11 @@ class OrganizationJobsInline(admin.TabularInline):
     show_change_link = True
 
 
+class ArticleSkillInline(admin.TabularInline):
+    model = ArticleSkill
+    extra = 0
+
+
 @admin.register(Project)
 class ProjectAdmin(ReadOnly):
     search_fields = ["title"]
@@ -117,6 +122,8 @@ class ArticleAdmin(ReadOnly):
     search_fields = ["title", "summary"]
     list_display = ["title", "source", "source_id"]
     list_filter = ["source"]
+
+    inlines = [ArticleSkillInline]
 
 
 @admin.register(Course)

@@ -100,8 +100,8 @@ Q_CLUSTER = {
     "cpu_affinity": 1,
     "save_limit": 0,
     "max_attempts": 1,  # 1 attempt
-    "timeout": 86400,  # Wait up to a day for the task to finish
-    "retry": 86400 + 1,  # Retry after a day (although we only have 1 attempt)
+    "timeout": 259200,  # Wait up to 3 days for the task to finish
+    "retry": 259200  + 1,  # Retry after 3 days (although we only have 1 attempt)
     "label": "Tasks",
     "orm": "default",
 }
