@@ -1,10 +1,55 @@
 from typing import List
+import requests
+import zipfile
+import os
 
-import pandas as pd
+import torch
 from esco_skill_extractor import SkillExtractor
+from django.db import models
+import pandas as pd
 
 
+torch.set_num_threads(os.cpu_count())
 skill_extractor = None
+
+
+def download_file(url: str) -> str:
+    """
+    This function downloads a file from a given.
+
+    Args:
+        url (str): The URL of the file to download.
+
+    Returns:
+        str: The filename of the downloaded file.
+    """
+
+    with requests.get(url) as r:
+        filename = url.split("/")[-1]
+        with open(filename, "wb") as f:
+            f.write(r.content)
+        return filename
+
+
+def decompress_file(filename: str, exclude: List[str] = []) -> str:
+    """
+    This function decompresses a file and returns the directory where the files are stored.
+
+    Args:
+        filename (str): The filename of the compressed file.
+        exclude (List[str], optional): A list of files to exclude from the decompression. Defaults to [].
+
+    Returns:
+        str: The directory where the files are stored.
+    """
+
+    directory = filename.split(".")[0]
+    with zipfile.ZipFile(filename, "r") as z:
+        for name in z.namelist():
+            if name not in exclude:
+                z.extract(name, directory)
+        os.remove(filename)
+        return directory
 
 
 def _get_skill_extractor() -> SkillExtractor:
@@ -12,7 +57,7 @@ def _get_skill_extractor() -> SkillExtractor:
     This function lazy-loads the SkillExtractor object and returns it.
 
     Returns:
-        SkillExtractor: _description_
+        SkillExtractor: The skill-extractor to use.
     """
 
     global skill_extractor
@@ -33,11 +78,33 @@ def get_skills_from_dataframe(df: pd.DataFrame, columns: List[str]) -> List[List
         List[List[str]]: A list of lists of skills, where each element of the outer list corresponds to a row in the dataframe.
     """
 
-    extractor = _get_skill_extractor()
+    # An expression below gets messed up for dataframes without any rows, so do that check first
+    if len(df) == 0:
+        return []
 
-    return [
-        [f"http://data.europa.eu/esco/skill/{skill['id']}" for skill in skills]
-        for skills in extractor.get_skills(
-            list(df[columns].apply(lambda x: " ".join(x), axis=1))
+    extractor = _get_skill_extractor()
+    return extractor.get_skills(list(df[columns].apply(lambda x: " ".join(x), axis=1)))
+
+
+def source_id_to_db_id(
+    source_ids: pd.Series, model: models.Model, source: str
+) -> pd.Series:
+    """
+    This function receives a series of source_ids, a model and a source and returns the corresponding database ids.
+
+    Args:
+        source_ids (pd.Series): The series of source_ids to convert to database ids.
+        model (models.Model): The model to get the database ids from.
+        source (str): The source of the data.
+
+    Returns:
+        pd.Series: A series of database ids.
+    """
+
+    return source_ids.map(
+        dict(
+            model.objects.filter(source=source, source_id__in=source_ids).values_list(
+                "source_id", "id"
+            )
         )
-    ]
+    ).astype("Int64")

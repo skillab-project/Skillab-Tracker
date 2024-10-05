@@ -73,6 +73,11 @@ class ArticleSkillInline(admin.TabularInline):
     extra = 0
 
 
+class ProjectSkillInline(admin.TabularInline):
+    model = ProjectSkill
+    extra = 0
+
+
 @admin.register(Project)
 class ProjectAdmin(ReadOnly):
     search_fields = ["title"]
@@ -89,7 +94,7 @@ class ProjectAdmin(ReadOnly):
         "source_id",
     ]
 
-    inlines = [ProjectOrganizationInline, ProjectArticlesInline]
+    inlines = [ProjectOrganizationInline, ProjectArticlesInline, ProjectSkillInline]
 
 
 @admin.register(Organization)

@@ -131,7 +131,3 @@ def insert_skills():
     ]
 
     EscoSkill.objects.bulk_create(skills)
-
-
-if __name__ == "__main__":
-    insert_skills()

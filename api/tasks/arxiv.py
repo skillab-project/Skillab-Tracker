@@ -1,3 +1,4 @@
+import logging
 import os
 
 from django.conf import settings
@@ -7,15 +8,17 @@ from api.models import Article, ArticleSkill
 from api.tasks._helpers import get_skills_from_dataframe
 
 
+logger = logging.getLogger("debug")
 SOURCE = "arxiv"
 
 
 def get_arxiv_papers():
     """
     The dataset is monthly updated and contains 1.7M papers.
-    The insertion on the database is done in chunks of 100k papers and takes around 10 minutes.
-    The script takes roughly 1m for 1000 papers, so 1.7M papers will take 1700m, or 28h in my machine.
-    On a bad machine, this can take up to 3 days.
+    The script (with empty db) takes roughly 1m for 1000 papers, so 1.7M papers will take 1700m, or 28h in my machine.
+    On a bad machine, this can take up to 4 days.
+    Using cuda on a Nvidia 3060Ti GPU for skill extraction, the script takes around 1.5m for 10k papers. So, 1.7M papers will take around 4h.
+    To use cuda, configure the device parameter in `_helpers.py`.
     """
 
     try:
@@ -25,47 +28,63 @@ def get_arxiv_papers():
     except KeyError:
         raise ValueError("Kaggle username and key not found in settings config")
 
+    DATASET_SIZE = 1_700_000
+    CHUNK_SIZE = 1_000
+
     kaggle.api.dataset_download_files("Cornell-University/arxiv", unzip=True)
 
     papers_chucks = pd.read_json(
         "arxiv-metadata-oai-snapshot.json",
         dtype=str,
         lines=True,
-        chunksize=1000,
+        chunksize=CHUNK_SIZE,
     )
 
-    Article.objects.filter(source=SOURCE).delete()
+    existing_article_ids = Article.objects.filter(source=SOURCE).values_list(
+        "source_id", flat=True
+    )
 
-    for papers in papers_chucks:
+    for i, papers in enumerate(papers_chucks):
+        papers = papers[~papers["id"].isin(existing_article_ids)]
         papers = papers[["id", "title", "abstract", "update_date", "authors", "doi"]]
 
         papers["source"] = SOURCE
         papers["url"] = "https://arxiv.org/abs/" + papers["id"]
 
-        papers["skills"] = get_skills_from_dataframe(papers, ["title", "abstract"])
+        papers["db_id"] = [
+            article.id
+            for article in Article.objects.bulk_create(
+                [
+                    Article(
+                        title=row["title"],
+                        summary=row["abstract"],
+                        publication_date=row["update_date"],
+                        authors=row["authors"],
+                        doi=row["doi"],
+                        url=row["url"],
+                        source=SOURCE,
+                        source_id=row["id"],
+                    )
+                    for _, row in papers.iterrows()
+                ]
+            )
+        ]
 
-        inserted_papers = Article.objects.bulk_create(
-            [
-                Article(
-                    title=row["title"],
-                    summary=row["abstract"],
-                    publication_date=row["update_date"],
-                    authors=row["authors"],
-                    doi=row["doi"],
-                    url=row["url"],
-                    source=SOURCE,
-                    source_id=row["id"],
-                )
-                for _, row in papers.iterrows()
-            ]
-        )
+        papers["skills"] = get_skills_from_dataframe(papers, ["title", "abstract"])
 
         ArticleSkill.objects.bulk_create(
             [
-                ArticleSkill(article_id=inserted_papers[i].id, skill_id=skill)
-                for i, row in papers.iterrows()
+                ArticleSkill(
+                    skill_id=skill,
+                    article_id=row["db_id"],
+                )
+                for _, row in papers.iterrows()
                 for skill in row["skills"]
             ]
+        )
+
+        logger.info(
+            f"Inserted {len(papers)} papers. Chuck {i} of ~{DATASET_SIZE/CHUNK_SIZE} done."
         )
 
     os.remove("arxiv-metadata-oai-snapshot.json")
