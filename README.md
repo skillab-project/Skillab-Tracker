@@ -18,7 +18,3 @@ python manage.py migrate
 python manage.py loaddata fixtures/*
 python manage.py qcluster & python manage.py runserver
 ```
-
-## Known Issues
-
--   [ ] The [ojd-daps-skills](https://github.com/nestauk/ojd_daps_skills) is really inefficient and has huge dependencies. It should be replaced with a more efficient and lightweight solution, possibly [esco-skill-extractor](https://github.com/KonstantinosPetrakis/esco-skill-extractor).

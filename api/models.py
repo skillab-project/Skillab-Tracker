@@ -181,6 +181,24 @@ class ProjectOrganization(models.Model):
         return f"{self.organization.name} - {self.project.title}"
 
 
+class OrganizationSkill(models.Model):
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.CASCADE,
+        related_name="skills",
+        help_text="The organization that is matched with a skill.",
+    )
+    skill = models.ForeignKey(
+        EscoSkill,
+        related_name="organizations",
+        on_delete=models.CASCADE,
+        help_text="The skill that is matched with an organization.",
+    )
+
+    def __str__(self):
+        return f"{self.skill.label} - {self.organization.name}"
+
+
 class Article(models.Model):
     class Meta:
         constraints = [
@@ -421,6 +439,9 @@ class Profile(models.Model):
         max_length=255,
         help_text="ID of the profile in the source database",
     )
+
+    def __str__(self):
+        return self.full_name
 
 
 class ProfileSkill(models.Model):

@@ -6,11 +6,12 @@ import re
 from bs4 import BeautifulSoup
 import requests
 
-from api.models import KeyValue, LawPublication
+from api.models import KeyValue, LawPublication, LawPublicationSkill
+from api.tasks._helpers import get_skills_from_iterable
 
 
 SOURCE = "ILO"
-logger = logging.getLogger("debug")
+logger = logging.getLogger(__name__)
 
 
 def _get_region_code_map() -> Dict[str, str]:
@@ -142,9 +143,9 @@ def _get_publication(url: str) -> Dict[str, str]:
 def get_publications():
     """
     This function finds all the publications regarding "skill" in EU that became available
-    since the last time the function was called (initially all publications)
-    and inserts them into the database.
-    Takes around 20m to fetch all publications regarding "skill" in EU (around 500 - some duplicates among regions), depends on the server's mood.
+    since the last time the function was called (initially all publications) and inserts them into the database.
+
+    Takes around 10m to fetch all publications regarding "skill" in EU (around 250 - some duplicates among regions), depends on the server's mood.
     """
 
     code_map = _get_region_code_map()
@@ -155,9 +156,12 @@ def get_publications():
         key="ilo_last_time", defaults={"value": "01/01/1500"}
     )[0].value
 
-    i = 0
+    publications = []
+    existing_publication_urls = set(
+        LawPublication.objects.filter(source=SOURCE).values_list("url", flat=True)
+    )
+
     for region_code in region_codes:
-        publications = []
         has_next = True
         page = 1
 
@@ -165,19 +169,38 @@ def get_publications():
             has_next, links = _get_publication_links(
                 "skill", last_time_called, region_code, page=page
             )
-            publications += [_get_publication(link) for link in links]
+
+            new_publications = [
+                _get_publication(link)
+                for link in links
+                if link not in existing_publication_urls
+            ]
+
+            publications += new_publications
+            existing_publication_urls.update([p["url"] for p in new_publications])
             page += 1
 
-        LawPublication.objects.bulk_create(
+    skills = get_skills_from_iterable(publications, ["title", "summary"])
+
+    new_publication_ids = [
+        p.id
+        for p in LawPublication.objects.bulk_create(
             [LawPublication(**publication) for publication in publications],
-            ignore_conflicts=True,
         )
+    ]
 
-        logger.debug(
-            f"Inserted {len(publications)} results for region {region_code}. {page -1} pages fetched. Iteration {i} of {len(region_codes)}."
-        )
-        i += 1
+    LawPublicationSkill.objects.bulk_create(
+        [
+            LawPublicationSkill(
+                law_publication_id=law_publication_id, skill_id=skill_id
+            )
+            for i, law_publication_id in enumerate(new_publication_ids)
+            for skill_id in skills[i]
+        ]
+    )
 
-    KeyValue.objects.update(
-        key="ilo_last_time", value=date.today().strftime("%d/%m/%Y")
+    logger.info(f"Inserted {len(publications)} new publications and their skills.")
+
+    KeyValue.objects.filter(key="ilo_last_time").update(
+        value=date.today().strftime("%d/%m/%Y")
     )

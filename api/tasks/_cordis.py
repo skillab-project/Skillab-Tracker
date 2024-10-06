@@ -14,7 +14,7 @@ from api.models import (
 from api.tasks._helpers import get_skills_from_dataframe, source_id_to_db_id
 
 
-logger = logging.getLogger("debug")
+logger = logging.getLogger(__name__)
 
 FILE_MAPS = {
     "project": {

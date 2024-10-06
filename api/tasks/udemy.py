@@ -9,7 +9,7 @@ from django.conf import settings
 from api.models import Course
 
 
-logger = logging.getLogger("debug")
+logger = logging.getLogger(__name__)
 
 
 def _setup_udemy() -> UdemyAffiliate:
@@ -127,7 +127,7 @@ def get_new_courses():
     """
 
     udemy = _setup_udemy()
-    logger.debug("Started udemy get new courses")
+    logger.info("Started udemy get new courses")
 
     courses = pd.DataFrame()
     for i in range(1, 101):
@@ -136,7 +136,7 @@ def get_new_courses():
 
     # print(pd.to_datetime(courses["created"]).mean())
     _insert_courses(_process_courses(courses))
-    logger.debug(f"Added latest {courses.shape[0]} courses")
+    logger.info(f"Added latest {courses.shape[0]} courses")
 
 
 def get_almost_all_courses():
@@ -148,7 +148,7 @@ def get_almost_all_courses():
     """
 
     udemy = _setup_udemy()
-    logger.debug("Started udemy get almost all courses")
+    logger.info("Started udemy get almost all courses")
 
     for subcategory in udemy.subcategories:
         subcategory_courses = pd.DataFrame()
@@ -166,4 +166,4 @@ def get_almost_all_courses():
             page += 1
 
         _insert_courses(_process_courses(subcategory_courses))
-        logger.debug(f"Added {subcategory_courses.shape[0]} courses from {subcategory}")
+        logger.info(f"Added {subcategory_courses.shape[0]} courses from {subcategory}")

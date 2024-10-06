@@ -1,4 +1,4 @@
-from typing import List
+from typing import List, Iterable, Dict, Union
 import requests
 import zipfile
 import os
@@ -86,6 +86,30 @@ def get_skills_from_dataframe(df: pd.DataFrame, columns: List[str]) -> List[List
     return extractor.get_skills(list(df[columns].apply(lambda x: " ".join(x), axis=1)))
 
 
+def get_skills_from_iterable(
+    iterable: Iterable[object | Dict], fields: List[str]
+) -> List[List[str]]:
+    """
+    This function receives an iterable and a list of fields and returns a list of lists of skills.
+
+    Args:
+        iterable (Iterable[object | Dict]): The iterable to extract the skills from.
+        fields (List[str]): The fields to extract the skills from (they will be concatenated).
+
+    Returns:
+        List[List[str]]: A list of lists of skills, where each element of the outer list corresponds to an element in the iterable.
+    """
+
+    if len(iterable) == 0:
+        return []
+
+    if not isinstance(iterable[0], dict):
+        iterable = [vars(obj) for obj in iterable]
+
+    df = pd.DataFrame(iterable)
+    return get_skills_from_dataframe(df, fields)
+
+
 def source_id_to_db_id(
     source_ids: pd.Series, model: models.Model, source: str
 ) -> pd.Series:
@@ -101,10 +125,34 @@ def source_id_to_db_id(
         pd.Series: A series of database ids.
     """
 
-    return source_ids.map(
-        dict(
-            model.objects.filter(source=source, source_id__in=source_ids).values_list(
-                "source_id", "id"
-            )
+    mapper = dict(
+        model.objects.filter(source=source, source_id__in=source_ids).values_list(
+            "source_id", "id"
         )
-    ).astype("Int64")
+    )
+
+    return source_ids.map(mapper).astype("Int64")
+
+
+def source_id_to_db_iterable(
+    source_ids: Iterable, model: models.Model, source: str
+) -> List:
+    """
+    This function receives an iterable of source_ids, a model and a source and returns the corresponding database ids.
+
+    Args:
+        source_ids (Iterable): The iterable of source_ids to convert to database ids.
+        model (models.Model): The model to get the database ids from.
+        source (str): The source of the data.
+
+    Returns:
+        List: A list of database ids.
+    """
+
+    mapper = dict(
+        model.objects.filter(source=source, source_id__in=source_ids).values_list(
+            "source_id", "id"
+        )
+    )
+
+    return list(map(lambda x: mapper[x], source_ids))

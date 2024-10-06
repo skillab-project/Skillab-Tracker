@@ -68,6 +68,11 @@ class OrganizationJobsInline(admin.TabularInline):
     show_change_link = True
 
 
+class OrganizationSkillInline(admin.TabularInline):
+    model = OrganizationSkill
+    extra = 0
+
+
 class ArticleSkillInline(admin.TabularInline):
     model = ArticleSkill
     extra = 0
@@ -75,6 +80,21 @@ class ArticleSkillInline(admin.TabularInline):
 
 class ProjectSkillInline(admin.TabularInline):
     model = ProjectSkill
+    extra = 0
+
+
+class LawPolicySkillInline(admin.TabularInline):
+    model = LawPolicySkill
+    extra = 0
+
+
+class JobSkillInline(admin.TabularInline):
+    model = JobSkill
+    extra = 0
+
+
+class ProfileSkillInline(admin.TabularInline):
+    model = ProfileSkill
     extra = 0
 
 
@@ -102,18 +122,12 @@ class OrganizationAdmin(ReadOnly):
     search_fields = ["name", "country", "city", "postcode", "street"]
     list_display = ["name", "country", "city", "postcode", "street"]
     list_filter = ["country"]
-    fields = [
-        "name",
-        "url",
-        "country",
-        "city",
-        "postcode",
-        "street",
-        "source",
-        "source_id",
-    ]
 
-    inlines = [ProjectOrganizationInline, OrganizationJobsInline]
+    inlines = [
+        ProjectOrganizationInline,
+        OrganizationJobsInline,
+        OrganizationSkillInline,
+    ]
 
 
 @admin.register(EscoSkill)
@@ -144,12 +158,15 @@ class JobAdmin(ReadOnly):
     list_display = ["title", "source", "source_id"]
     list_filter = ["source"]
 
+    inlines = [JobSkillInline]
+
 
 @admin.register(Profile)
 class ProfileAdmin(ReadOnly):
     search_fields = ["full_name"]
     list_display = ["full_name", "source", "source_id"]
     list_filter = ["source"]
+    inlines = [ProfileSkillInline]
 
 
 @admin.register(LawPublication)
@@ -164,6 +181,7 @@ class LawPolicyAdmin(ReadOnly):
     search_fields = ["title", "authors", "summary"]
     list_display = ["title", "source", "source_id"]
     list_filter = ["source"]
+    inlines = [LawPolicySkillInline]
 
 
 @admin.register(KeyValue)

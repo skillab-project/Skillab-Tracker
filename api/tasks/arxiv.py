@@ -8,12 +8,13 @@ from api.models import Article, ArticleSkill
 from api.tasks._helpers import get_skills_from_dataframe
 
 
-logger = logging.getLogger("debug")
+logger = logging.getLogger(__name__)
 SOURCE = "arxiv"
 
 
 def get_arxiv_papers():
     """
+    ## Performance notes
     The dataset is monthly updated and contains 1.7M papers.
     The script (with empty db) takes roughly 1m for 1000 papers, so 1.7M papers will take 1700m, or 28h in my machine.
     On a bad machine, this can take up to 4 days.

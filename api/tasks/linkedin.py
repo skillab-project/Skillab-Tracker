@@ -8,14 +8,20 @@ from linkedin_api import Linkedin
 from django.conf import settings
 from langdetect import detect
 
-from api.models import Job, Organization
+from api.tasks._helpers import get_skills_from_iterable, source_id_to_db_iterable
+from api.models import Job, Organization, OrganizationSkill, JobSkill
 
 
 SOURCE = "linkedin"
-logger = logging.getLogger("debug")
+
+logger = logging.getLogger(__name__)
 
 
-def _create_client() -> Tuple[Callable, Callable, Callable]:
+def _create_client() -> (
+    Tuple[
+        Callable[..., List[Dict]], Callable[[Dict], Job], Callable[[str], Organization]
+    ]
+):
     """
     This function creates a LinkedIn client and returns three functions.
 
@@ -23,14 +29,14 @@ def _create_client() -> Tuple[Callable, Callable, Callable]:
         ValueError: If the LinkedIn credentials are not set in the environmental variables or are incorrect.
 
     Returns:
-        Tuple[Callable, Callable, Callable]: A tuple containing three functions:
+        Tuple[Callable[..., List[Dict]], Callable[[Dict], Dict], Callable[[str], Dict]]: A tuple containing three functions:
             - search_jobs: A function that searches for job listings on LinkedIn.
             - get_job: A function that fetches a job listing from LinkedIn.
             - get_organization: A function that fetches an organization from LinkedIn.
     """
 
-    SLEEP_MIN = 0.5
-    SLEEP_MAX = 1.5
+    SLEEP_MIN = 0.2
+    SLEEP_MAX = 0.8
     sleep = lambda: time.sleep(random.uniform(SLEEP_MIN, SLEEP_MAX))
 
     try:
@@ -40,167 +46,142 @@ def _create_client() -> Tuple[Callable, Callable, Callable]:
     except Exception as e:
         raise ValueError("Check environmental variables for LinkedIn")
 
-    def get_job(job_listing):
+    def get_job(job_listing: Dict) -> Job:
         sleep()
-        return api.get_job(job_listing["trackingUrn"].replace("urn:li:jobPosting:", ""))
 
-    def get_organization(organization_id):
+        job_dict = api.get_job(
+            job_listing["trackingUrn"].replace("urn:li:jobPosting:", "")
+        )
+
+        organization_id = job_dict["companyDetails"][
+            "com.linkedin.voyager.deco.jobs.web.shared.WebCompactJobPostingCompany"
+        ]["company"].replace("urn:li:fs_normalized_company:", "")
+
+        return Job(
+            organization_id=organization_id,
+            title=job_dict["title"],
+            description=job_dict["description"]["text"],
+            location=job_dict["formattedLocation"],
+            upload_date=datetime.datetime.fromtimestamp(
+                job_dict["listedAt"] / 1000  # ms to s
+            ).strftime("%Y-%m-%d"),
+            source=SOURCE,
+            source_id=str(job_dict["jobPostingId"]),
+        )
+
+    def get_organization(organization_id: str) -> Organization:
         sleep()
-        return api.get_company(organization_id)
+        dict_org = api.get_company(organization_id)
+
+        location = (
+            {
+                "country": dict_org["headquarter"].get("country", None),
+                "city": dict_org["headquarter"].get("city", None),
+                "postcode": dict_org["headquarter"].get("postalCode", None),
+                "street": dict_org["headquarter"].get("line1", None),
+            }
+            if "headquarter" in dict_org
+            else {}
+        )
+
+        return Organization(
+            name=dict_org["name"],
+            description=dict_org["description"] if "description" in dict_org else "",
+            url=dict_org["url"],
+            **location,
+            source=SOURCE,
+            source_id=dict_org["entityUrn"].replace(
+                "urn:li:fs_normalized_company:", ""
+            ),
+        )
 
     return api.search_jobs, get_job, get_organization
 
 
-def _get_organization_id(job: Dict) -> str:
-    """
-    This function extracts the organization ID from a job listing.
-
-    Args:
-        job (Dict): A job listing.
-
-    Returns:
-        str: The organization ID.
-    """
-
-    return job["companyDetails"][
-        "com.linkedin.voyager.deco.jobs.web.shared.WebCompactJobPostingCompany"
-    ]["company"].replace("urn:li:fs_normalized_company:", "")
-
-
-def _organization_api_to_db(org: Dict) -> Organization:
-    """
-    This function converts an organization fetched from the LinkedIn API to a database model.
-
-    Args:
-        org (Dict): The organization fetched from the LinkedIn API.
-
-    Returns:
-        Organization: The organization as a database model.
-    """
-
-    location = (
-        {
-            "country": org["headquarter"].get("country", None),
-            "city": org["headquarter"].get("city", None),
-            "postcode": org["headquarter"].get("postalCode", None),
-            "street": org["headquarter"].get("line1", None),
-        }
-        if "headquarter" in org
-        else {}
-    )
-
-    return Organization(
-        name=org["name"],
-        description=org["description"],
-        url=org["url"],
-        **location,
-        source=SOURCE,
-        source_id=org["entityUrn"].replace("urn:li:fs_normalized_company:", ""),
-    )
-
-
-def _job_api_to_db(job: Dict, organization_id_map: Dict[str, str]) -> Job:
-    """
-    This function converts a job listing fetched from the LinkedIn API to a database model.
-
-    Args:
-        job (Dict): The job listing fetched from the LinkedIn API.
-        organization_id_map (Dict[str, str]): A dictionary mapping organization source IDs to database IDs.
-
-    Returns:
-        Job: The job listing as a database model.
-    """
-
-    return Job(
-        organization_id=organization_id_map[_get_organization_id(job)],
-        title=job["title"],
-        description=job["description"]["text"],
-        location=job["formattedLocation"],
-        upload_date=datetime.datetime.fromtimestamp(
-            job["listedAt"] / 1000  # ms to s
-        ).strftime("%Y-%m-%d"),
-        source=SOURCE,
-        source_id=str(job["jobPostingId"]),
-    )
-
-
-def _create_new_organizations(get_organization: Callable, organization_ids: List[str]):
-    """
-    This function fetches new organizations from LinkedIn and stores them in the database.
-
-    Args:
-        get_organization (Callable): A function that fetches an organization from LinkedIn.
-        organization_ids (List[str]): A list of organization IDs.
-    """
-
-    existing_organization_ids = Organization.objects.filter(source=SOURCE).values_list(
-        "source_id", flat=True
-    )
-
-    # Using set to avoid duplicates (also saves calls)
-    new_organizations = [
-        get_organization(org_id)
-        for org_id in set(organization_ids)
-        if org_id not in existing_organization_ids
-    ]
-
-    Organization.objects.bulk_create(
-        [_organization_api_to_db(org) for org in new_organizations]
-    )
-
-
-def _get_organization_id_map(organization_source_ids: List[str]) -> Dict[str, str]:
-    """
-    This function returns a dictionary mapping organization source IDs to database IDs.
-
-    Args:
-        organization_source_ids (List[str]): The organization source IDs.
-
-    Returns:
-        Dict[str, str]: The dictionary mapping organization source IDs to database IDs.
-    """
-    return {
-        org["source_id"]: org["id"]
-        for org in Organization.objects.filter(
-            source=SOURCE, source_id__in=organization_source_ids
-        ).values("id", "source_id")
-    }
-
-
-def get_profiles():
+def get_jobs():
     """
     This function fetches at most 250 job postings created within last 6 hours from LinkedIn and filters them by language.
     After that they're stored in the database.
 
     We wouldn't want to fetch a lot more than that because a "you're visiting too many pages" challenge might occur.
+
     This routine is really slow because of the sleep function, but it's necessary to avoid the challenge.
-    Could take up to an hour to fetch the 250 job postings.
+    Could take up to half an hour to fetch the 250 job postings.
+
+    We can kinda tweak the following parameters:
+        * sleep times
+        * number of job postings fetched
+        * time period for job postings
+    E.g we could make it fetch 250, posts from last 3 hours. That could possible lead to more posts per day.
     """
+
+    # Get the existing job and organization IDs to avoid duplicates
+    existing_job_ids = set(
+        Job.objects.filter(source=SOURCE).values_list("source_id", flat=True)
+    )
+    existing_organization_ids = set(
+        Organization.objects.filter(source=SOURCE).values_list("source_id", flat=True)
+    )
 
     search_jobs, get_job, get_organization = _create_client()
 
+    # Fetch job listings from LinkedIn
     job_listings = [
         job_listing
         for job_listing in search_jobs(
             location_name="European Union", listed_at=21600, limit=250
         )
         if detect(job_listing["title"]) == "en"
+        and job_listing["trackingUrn"].replace("urn:li:jobPosting:", "")
+        not in existing_job_ids
     ]
 
-    logger.debug("Fetched %d job listings", len(job_listings))
-
+    # Get the jobs and filter out the ones with english title but not english description
     jobs = [get_job(job_listing) for job_listing in job_listings]
-    jobs = [job for job in jobs if detect(job["description"]["text"]) == "en"]
+    jobs = [job for job in jobs if detect(job.description) == "en"]
 
-    logger.debug("Fetched %d jobs", len(jobs))
-
-    organization_source_ids = [_get_organization_id(job) for job in jobs]
-    _create_new_organizations(get_organization, organization_source_ids)
-    organization_id_map = _get_organization_id_map(organization_source_ids)
-
-    Job.objects.bulk_create(
-        [_job_api_to_db(job, organization_id_map) for job in jobs],
-        ignore_conflicts=True,
+    # Insert organizations to the database
+    organization_ids = [job.organization_id for job in jobs]
+    new_organization_ids = set(organization_ids) - existing_organization_ids
+    organizations = Organization.objects.bulk_create(
+        [get_organization(org_id) for org_id in new_organization_ids]
     )
 
-    logger.debug("Inserted %d jobs", len(jobs))
+    # Insert skills of organizations to the database
+    skills = get_skills_from_iterable(organizations, ["name", "description"])
+    OrganizationSkill.objects.bulk_create(
+        [
+            OrganizationSkill(organization_id=org.id, skill_id=skill_id)
+            for i, org in enumerate(organizations)
+            for skill_id in skills[i]
+        ]
+    )
+
+    logger.info(
+        f"Successfully inserted {len(organizations)} new organizations and their skills into the database."
+    )
+
+    # Update the organization_id of the jobs to the real database ids
+    db_organization_ids = source_id_to_db_iterable(
+        organization_ids, Organization, SOURCE
+    )
+    for i in range(len(jobs)):
+        jobs[i].organization_id = db_organization_ids[i]
+
+    # Insert jobs to the database
+    job_ids = [job.id for job in Job.objects.bulk_create(jobs)]
+
+    # Insert skills of jobs to the database
+    skills = get_skills_from_iterable(jobs, ["title", "description"])
+
+    JobSkill.objects.bulk_create(
+        [
+            JobSkill(job_id=job_id, skill_id=skill_id)
+            for i, job_id in enumerate(job_ids)
+            for skill_id in skills[i]
+        ]
+    )
+
+    logger.info(
+        f"Successfully inserted {len(jobs)} new job listings and their skills into the database."
+    )

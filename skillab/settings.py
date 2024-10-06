@@ -101,14 +101,14 @@ Q_CLUSTER = {
     "save_limit": 0,
     "max_attempts": 1,  # 1 attempt
     "timeout": 259200,  # Wait up to 3 days for the task to finish
-    "retry": 259200  + 1,  # Retry after 3 days (although we only have 1 attempt)
+    "retry": 259200 + 1,  # Retry after 3 days (although we only have 1 attempt)
     "label": "Tasks",
     "orm": "default",
 }
 
 LOGGING = {
     "version": 1,
-    "disable_existing_loggers": False,
+    "disable_existing_loggers": True,
     "formatters": {
         "verbose": {
             "format": "{levelname} {asctime} {module} {message}",
@@ -120,18 +120,28 @@ LOGGING = {
         },
     },
     "handlers": {
-        "file": {
-            "level": "DEBUG",
+        "tasks": {
+            "level": "INFO",
             "class": "logging.FileHandler",
-            "filename": BASE_DIR / "debug.log",
+            "filename": BASE_DIR / "tasks.log",
             "formatter": "verbose",
         },
     },
     "loggers": {
-        "debug": {
-            "handlers": ["file"],
+        "api.tasks": {
+            "handlers": ["tasks"],
             "level": "DEBUG",
+            "propagate": False,
+        },
+        "django": {
+            "handlers": [],
+            "level": "INFO",
             "propagate": True,
+        },
+        "": {
+            "handlers": [],
+            "level": "DEBUG",
+            "propagate": False,
         },
     },
 }
