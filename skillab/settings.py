@@ -130,17 +130,7 @@ LOGGING = {
     "loggers": {
         "api.tasks": {
             "handlers": ["tasks"],
-            "level": "DEBUG",
-            "propagate": False,
-        },
-        "django": {
-            "handlers": [],
             "level": "INFO",
-            "propagate": True,
-        },
-        "": {
-            "handlers": [],
-            "level": "DEBUG",
             "propagate": False,
         },
     },

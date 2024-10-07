@@ -98,6 +98,11 @@ class ProfileSkillInline(admin.TabularInline):
     extra = 0
 
 
+class CourseSkillInline(admin.TabularInline):
+    model = CourseSkill
+    extra = 0
+
+
 @admin.register(Project)
 class ProjectAdmin(ReadOnly):
     search_fields = ["title"]
@@ -150,6 +155,7 @@ class CourseAdmin(ReadOnly):
     search_fields = ["title", "description"]
     list_display = ["title", "source", "source_id"]
     list_filter = ["source"]
+    inlines = [CourseSkillInline]
 
 
 @admin.register(Job)

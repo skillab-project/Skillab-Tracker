@@ -1,14 +1,16 @@
-from typing import Tuple
+from typing import Tuple, List, Dict, Union
 import logging
 import json
+import re
 
-import pandas as pd
 from pyudemy import UdemyAffiliate
 from django.conf import settings
 
-from api.models import Course
+from api.tasks._helpers import get_skills_from_iterable
+from api.models import Course, CourseSkill
 
 
+SOURCE = "udemy"
 logger = logging.getLogger(__name__)
 
 
@@ -36,7 +38,7 @@ def _setup_udemy() -> UdemyAffiliate:
     return udemy
 
 
-def _get_courses(udemy: UdemyAffiliate, **kwargs) -> Tuple[bool, pd.DataFrame]:
+def _get_courses(udemy: UdemyAffiliate, **kwargs) -> Tuple[bool, List[Dict]]:
     """
     This function gets the courses from the Udemy API
 
@@ -44,7 +46,7 @@ def _get_courses(udemy: UdemyAffiliate, **kwargs) -> Tuple[bool, pd.DataFrame]:
         udemy (UdemyAffiliate): The Udemy API object
         **kwargs: Additional arguments to pass to the API.
     Returns:
-        Tuple[bool, pd.DataFrame]: A tuple with a boolean indicating if there are more pages and a DataFrame with the courses.
+        Tuple[bool, List[Dict]]: A tuple with a boolean indicating if there are more pages and a DataFrame with the courses.
     """
 
     cols = ["id", "url", "title", "description", "price", "avg_rating", "created"]
@@ -63,107 +65,132 @@ def _get_courses(udemy: UdemyAffiliate, **kwargs) -> Tuple[bool, pd.DataFrame]:
     )
 
     if len(courses) == 1:  # Only "detail" key explaining no more courses
-        return False, pd.DataFrame()
+        return False, []
 
-    return True, pd.DataFrame(
+    return True, [
+        {k: v for k, v in course.items() if k in cols} for course in courses["results"]
+    ]
+
+
+def _insert_courses(courses: List[Dict]) -> List[Course]:
+    """
+    This function processes the courses and inserts them into the database.
+
+    Args:
+        courses (List[Dict]): The courses to insert.
+
+    Returns (List[Course]): The inserted courses.
+    """
+
+    def find(pattern: str, string: str) -> Union[str, None]:
+        m = re.search(pattern, string)
+        return m.group(0) if m else None
+
+    def zero_float(x: Union[str, None]) -> float:
+        return float(x) if x else 0.0
+
+    return Course.objects.bulk_create(
         [
-            {k: v for k, v in course.items() if k in cols}
-            for course in courses["results"]
+            Course(
+                title=c["title"],
+                description=re.sub(r"<.*?>", " ", c["description"]),
+                creation_date=find(r"\d{4}-\d{2}-\d{2}", c["created"]),
+                # Convert rating to 10 scale
+                rating=c["avg_rating"] * 2 if c["avg_rating"] is not None else None,
+                price=zero_float(find(r"\d+\.\d+", c["price"])),
+                url=c["url"],
+                source=SOURCE,
+                source_id=c["id"],
+            )
+            for c in courses
         ]
     )
 
 
-def _process_courses(courses: pd.DataFrame) -> pd.DataFrame:
-    """
-    This function processes the courses DataFrame to make it ready to be inserted into the database.
-
-    Args:
-        courses (pd.DataFrame): The courses DataFrame to process.
-
-    Returns:
-        pd.DataFrame: The processed courses DataFrame.
-    """
-
-    courses["avg_rating"] *= 2  # convert to 10 scale
-    courses["price"] = courses["price"].str.extract(r"(\d+\.\d+)").fillna(0)
-    courses["description"] = courses["description"].str.replace(
-        r"<.*?>", "", regex=True
-    )
-    courses["created"] = courses["created"].str.extract(r"(\d{4}-\d{2}-\d{2})")
-    return courses
-
-
-def _insert_courses(courses: pd.DataFrame):
-    """
-    This function inserts the courses into the database.
-
-    Args:
-        courses (pd.DataFrame): The courses DataFrame to insert.
-    """
-
-    Course.objects.bulk_create(
+def _insert_skills(courses: List[Course]) -> None:
+    skills = get_skills_from_iterable(courses, ["title", "description"])
+    CourseSkill.objects.bulk_create(
         [
-            Course(
-                title=row["title"],
-                description=row["description"],
-                creation_date=row["created"],
-                rating=row["avg_rating"],
-                price=row["price"],
-                url=row["url"],
-                source="udemy",
-                source_id=row["id"],
-            )
-            for _, row in courses.iterrows()
-        ],
-        ignore_conflicts=True,
+            CourseSkill(course_id=course.id, skill_id=skill_id)
+            for i, course in enumerate(courses)
+            for skill_id in skills[i]
+        ]
     )
 
 
-def get_new_courses():
-    """
-    This function gets the latest 10k courses from Udemy and inserts them into the database.
-    Courses ordering is broken in the Udemy API, so this routine won't work. A request has been made to fix it.
-    (Not much hope because affiliation API isn't as popular as business API)
-    """
+# def get_new_courses():
+#     """
+#     This function gets the latest 10k courses from Udemy and inserts them into the database.
+#     Courses ordering is broken in the Udemy API, so this routine won't work. A request has been made to fix it.
+#     (Not much hope because affiliation API isn't as popular as business API)
+#     """
 
-    udemy = _setup_udemy()
-    logger.info("Started udemy get new courses")
+#     udemy = _setup_udemy()
+#     logger.info("Started udemy get new courses")
 
-    courses = pd.DataFrame()
-    for i in range(1, 101):
-        _, c = _get_courses(udemy, ordering="newest", page=i)
-        courses = pd.concat([courses, c], ignore_index=True)
+#     courses = pd.DataFrame()
+#     for i in range(1, 101):
+#         _, c = _get_courses(udemy, ordering="newest", page=i)
+#         courses = pd.concat([courses, c], ignore_index=True)
 
-    # print(pd.to_datetime(courses["created"]).mean())
-    _insert_courses(_process_courses(courses))
-    logger.info(f"Added latest {courses.shape[0]} courses")
+#     # print(pd.to_datetime(courses["created"]).mean())
+#     _insert_courses(_process_courses(courses))
+#     logger.info(f"Added latest {courses.shape[0]} courses")
 
 
 def get_almost_all_courses():
     """
     This function gets at most the 10k courses per subcategory from Udemy and inserts them into the database.
     It's estimated that in this way it gets around ~100k courses of 210k total in Udemy.
-    The API has a 100 calls per minute limit, so it'll take some time. Could take up to 2 hours.
-    For example I ran it for ~8 minutes and got ~8k courses.
+    The API has a 100 calls per minute limit, so it'll take some time.
+
+    ## Performance notes
+    When the db is empty, it takes around 2m to fetch 1k courses and extract their skills running on CPU.
+    So the 210k courses will take around 7h.
     """
 
+    def insert_into_batch(
+        batch: List[Dict], courses: List[Dict], existing_courses_ids: List[str]
+    ):
+        # There might be duplicates in the fetched courses
+        courses = {str(c["id"]): c for c in courses}
+
+        # Get the new courses
+        new_courses_ids = set(courses.keys() - existing_courses_ids)
+
+        # Insert the new courses into the batch
+        for course_id in new_courses_ids:
+            batch.append(courses[course_id])
+
+        # Update the existing courses ids
+        existing_courses_ids.update(new_courses_ids)
+
+    BATCH_SIZE = 1000
     udemy = _setup_udemy()
-    logger.info("Started udemy get almost all courses")
+
+    existing_courses_ids = set(
+        Course.objects.filter(source=SOURCE).values_list("source_id", flat=True)
+    )
+    batch = []
 
     for subcategory in udemy.subcategories:
-        subcategory_courses = pd.DataFrame()
         has_next, courses = _get_courses(udemy, subcategory=subcategory)
-        subcategory_courses = pd.concat(
-            [subcategory_courses, courses], ignore_index=True
-        )
+        insert_into_batch(batch, courses, existing_courses_ids)
 
         page = 2  # first page already fetched
         while has_next:
             has_next, courses = _get_courses(udemy, subcategory=subcategory, page=page)
-            subcategory_courses = pd.concat(
-                [subcategory_courses, courses], ignore_index=True
-            )
+            insert_into_batch(batch, courses, existing_courses_ids)
             page += 1
 
-        _insert_courses(_process_courses(subcategory_courses))
-        logger.info(f"Added {subcategory_courses.shape[0]} courses from {subcategory}")
+            if len(batch) >= BATCH_SIZE or (
+                not has_next and subcategory == udemy.subcategories[-1]
+            ):
+                inserted_courses = _insert_courses(batch)
+                _insert_skills(inserted_courses)
+
+                logger.info(
+                    f"Succesfully inserted {len(inserted_courses)} new courses and their skills."
+                )
+
+                batch = []
