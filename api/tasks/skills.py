@@ -5,7 +5,9 @@ import pandas as pd
 from api.models import EscoSkill
 
 
-def _find_ancestors(skill: str, parents: Dict[str, List[str]]) -> List[List[str]]:
+def _find_ancestors(
+    skill: str, parents: Dict[str, List[str]], parents_to_pillar: Dict[str, str]
+) -> Dict[str, List[str]]:
     """
     This function finds all the ancestors of a skill.
     It essentially performs DFS on the reversed graph of the skills
@@ -14,9 +16,11 @@ def _find_ancestors(skill: str, parents: Dict[str, List[str]]) -> List[List[str]
     Args:
         skill (str): The skill for which to find the ancestors
         parents (Dict[str, List[str]]): A mapping from a skill to its parents
+        parents_to_pillar (Dict[str, str]): A mapping from a skill to its pillar
 
     Returns:
-        List[List[str]]: A list of all the ancestors of the skill
+        Dict[str, List[str]]: A dict from a pillar to a list of lists (ancestors) of skills
+        E.g {"K": [["K1", "K2"], ["K1", "K3"]], "L": [["L1", "L2"]], "S": [["S1"]], "T": [["T1", "T2", "T3"]]}
     """
 
     def dfs(node: str, path: List[str]):
@@ -24,36 +28,32 @@ def _find_ancestors(skill: str, parents: Dict[str, List[str]]) -> List[List[str]
 
         if node not in parents:
             if len(path) > 1:
-                ancestors.append(path[1:])
+                root = parents_to_pillar[path[-1]]
+                ancestors[root] = ancestors.get(root, []) + [path[1:]]
         else:
             for parent in parents[node]:
                 dfs(parent, path)
 
         path.pop()
 
-    ancestors = []
+    ancestors = {}
     dfs(skill, [])
     return ancestors
 
 
 def _levels_from_ancestors(
     ancestors: List[List[str]],
-    parents_to_pillar: Dict[str, str],
-    pillar: Literal["K", "L", "S", "T"],
 ) -> List[int]:
     """
     This function finds the levels of a skill based on its ancestors and the wanted pillar.
 
     Args:
         ancestors (List[List[str]]): A list of ancestors of a skill
-        parents_to_pillar (Dict[str, str]): A mapping from a skill to its pillar
-        pillar (Literal["K", "L", "S", "T"]): The pillar for which to find the levels
-
     Returns:
         List[int]: A list of levels of the skill based on the wanted pillar
     """
 
-    return [len(path) for path in ancestors if parents_to_pillar[path[-1]] == pillar]
+    return [len(path) for path in ancestors]
 
 
 def insert_skills():
@@ -85,7 +85,8 @@ def insert_skills():
         ).iterrows()
     }
 
-    skills["altLabels"] = skills["altLabels"].astype(str).str.split("\n")
+    skills["altLabels"] = skills["altLabels"].fillna("").astype(str).str.split("\n")
+    skills["description"] = skills["description"].fillna("")
 
     relationships = pd.read_csv(
         "api/tasks/data/broaderRelationsSkillPillar_en.csv",
@@ -95,24 +96,25 @@ def insert_skills():
     # parents of a skill
     parents = relationships.groupby("conceptUri")["broaderUri"].apply(list).to_dict()
 
-    skills["ancestors"] = skills["conceptUri"].map(
-        lambda x: _find_ancestors(x, parents)
+    # Ancestors
+    ancestors = skills["conceptUri"].map(
+        lambda x: _find_ancestors(x, parents, parents_to_pillar)
     )
 
-    skills["knowledge_levels"] = skills["ancestors"].map(
-        lambda ancestors: _levels_from_ancestors(ancestors, parents_to_pillar, "K")
-    )
+    # Ancestors per pillar
+    skills["knowledge_ancestors"] = ancestors.map(lambda x: x.get("K", []))
+    skills["language_ancestors"] = ancestors.map(lambda x: x.get("L", []))
+    skills["skill_ancestors"] = ancestors.map(lambda x: x.get("S", []))
+    skills["traversal_ancestors"] = ancestors.map(lambda x: x.get("T", []))
 
-    skills["language_levels"] = skills["ancestors"].map(
-        lambda ancestors: _levels_from_ancestors(ancestors, parents_to_pillar, "L")
+    # Levels per pillar
+    skills["knowledge_levels"] = skills["knowledge_ancestors"].map(
+        _levels_from_ancestors
     )
-
-    skills["skill_levels"] = skills["ancestors"].map(
-        lambda ancestors: _levels_from_ancestors(ancestors, parents_to_pillar, "S")
-    )
-
-    skills["traversal_levels"] = skills["ancestors"].map(
-        lambda ancestors: _levels_from_ancestors(ancestors, parents_to_pillar, "T")
+    skills["language_levels"] = skills["language_ancestors"].map(_levels_from_ancestors)
+    skills["skill_levels"] = skills["skill_ancestors"].map(_levels_from_ancestors)
+    skills["traversal_levels"] = skills["traversal_ancestors"].map(
+        _levels_from_ancestors
     )
 
     skills = [
@@ -121,7 +123,10 @@ def insert_skills():
             label=row["preferredLabel"],
             alternative_labels=row["altLabels"],
             description=row["description"],
-            ancestors=row["ancestors"],
+            knowledge_ancestors=row["knowledge_ancestors"],
+            language_ancestors=row["language_ancestors"],
+            skill_ancestors=row["skill_ancestors"],
+            traversal_ancestors=row["traversal_ancestors"],
             knowledge_levels=row["knowledge_levels"],
             language_levels=row["language_levels"],
             skill_levels=row["skill_levels"],

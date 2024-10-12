@@ -18,8 +18,17 @@ class EscoSkill(models.Model):
         null=True, blank=True, help_text="Description of the skill"
     )
     # Using JSON field because sub-arrays must have the same length in postgres array field
-    ancestors = models.JSONField(
-        help_text="The ancestors of the skill (list of lists of strings)",
+    knowledge_ancestors = models.JSONField(
+        help_text="The knowledge pillar ancestors of the skill (list of lists of strings)",
+    )
+    language_ancestors = models.JSONField(
+        help_text="The language pillar ancestors of the skill (list of lists of strings)",
+    )
+    skill_ancestors = models.JSONField(
+        help_text="The skill pillar ancestors of the skill (list of lists of strings)",
+    )
+    traversal_ancestors = models.JSONField(
+        help_text="The traversal pillar ancestors of the skill (list of lists of strings)",
     )
     knowledge_levels = ArrayField(
         models.IntegerField(),
