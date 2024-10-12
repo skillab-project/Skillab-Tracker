@@ -1,204 +1,220 @@
-from typing import Dict, Union, List, Tuple, Set
-import itertools
+from typing import Callable
 import logging
 import json
-import re
+import os
 
-from stackapi import StackAPI
+from selenium import webdriver
+from selenium.webdriver.remote.webelement import WebElement
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.chrome.service import Service
+from selenium.webdriver.common.by import By
+from selenium.webdriver.chrome.options import Options
 from django.conf import settings
+import pandas as pd
 
-from api.tasks._helpers import get_skills_from_iterable
 from api.models import Profile, ProfileSkill, KeyValue
+from api.tasks._helpers import get_skills_from_iterable
 
 
 logger = logging.getLogger(__name__)
 
 
-def _load_data() -> Dict[str, Union[str, List[str]]]:
-    """
-    This function loads the data from the stack.json and the environment.
+class Browser(webdriver.Chrome):
+    def __init__(self, max_wait_time: float = 360):
+        self.max_wait_time = max_wait_time
+        chrome_options = Options()
+        chrome_options.add_argument("--headless")
+        chrome_options.add_argument("--no-sandbox")
+        chrome_options.binary_location = "/opt/chrome-linux64/chrome"
+        chrome_options.add_experimental_option(
+            "prefs",
+            {
+                "download.default_directory": str(settings.BASE_DIR),
+                "download.prompt_for_download": False,
+            },
+        )
+        service = Service("/opt/chromedriver-linux64/chromedriver")
+        super().__init__(service=service, options=chrome_options)
+        self.implicitly_wait(max_wait_time)
 
-    Raises:
-        ValueError: If STACK_KEY is not set in the environment
+    def captcha_check(self):
+        if "captcha" in self.current_url:
+            # raise Exception("Captcha detected")
+            pass
 
-    Returns:
-        Dict[str, Union[str, List[str]]]: The data loaded from the stack.json and the environment.
-    """
+    def wait_until_page_url_startswith(self, text: str):
+        def check_driver(driver):
+            self.captcha_check()
+            return driver.current_url.startswith(text)
 
-    data = {}
-    with open("api/tasks/data/stack.json", "r") as f:
-        data = json.load(f)
+        WebDriverWait(self, self.max_wait_time).until(check_driver)
 
-    data["location_regex"] = "|".join(data["eu_countries"])
+        return WebDriverWait(self, self.max_wait_time).until(check_driver)
 
-    data["current_page"] = int(
-        KeyValue.objects.get_or_create(key="stack_current_page", defaults={"value": 0})[
-            0
-        ].value
+    def wait_for_element_attr_val(
+        self, by: str, value: str, attr: str, val_check: Callable
+    ) -> WebElement:
+        def check_driver(driver):
+            self.captcha_check()
+            elem = driver.find_element(by, value)
+            if not elem or not val_check(elem.get_attribute(attr)):
+                return None
+            return elem
+
+        return WebDriverWait(self, self.max_wait_time).until(check_driver)
+
+    def wait_for_download(self, filename: str):
+        def check_driver(driver):
+            self.captcha_check()
+            return filename in os.listdir(settings.BASE_DIR)
+
+        WebDriverWait(self, self.max_wait_time).until(check_driver)
+
+
+def login() -> Browser:
+    LOGIN_URL = "https://data.stackexchange.com/account/login?returnurl=/"
+
+    email = settings.CONFIG.get("STACKOVERFLOW_EMAIL", None)
+    password = settings.CONFIG.get("STACKOVERFLOW_PASSWORD", None)
+
+    if not email or not password:
+        raise ValueError(
+            "STACKOVERFLOW_EMAIL and STACKOVERFLOW_PASSWORD must be set in the environment"
+        )
+
+    browser = Browser()
+
+    browser.get(LOGIN_URL)
+
+    stack_overflow_button = browser.find_element(
+        By.CSS_SELECTOR, ".preferred-login:nth-child(2)"
+    )
+    stack_overflow_button.click()
+
+    email_field = browser.find_element(By.ID, "email")
+    email_field.send_keys(email)
+
+    password_field = browser.find_element(By.ID, "password")
+    password_field.send_keys(password)
+
+    submit_button = browser.find_element(By.ID, "submit-button")
+
+    # Sometimes banners get on top of the button
+    browser.execute_script("arguments[0].click();", submit_button)
+    browser.wait_until_page_url_startswith("https://data.stackexchange.com")
+
+    return browser
+
+
+def execute_query(browser: Browser, site: str, query: str):
+    CREATE_QUERY_URL = f"https://data.stackexchange.com/{site}/query/new"
+
+    browser.get(CREATE_QUERY_URL)
+
+    # Writing to the editor is a bit tricky
+    # check: https://stackoverflow.com/a/34339696/11718554
+    editor = browser.find_element(By.CLASS_NAME, "CodeMirror")
+    browser.execute_script(
+        "arguments[0].CodeMirror.setValue(arguments[1]);", editor, query
     )
 
-    data["pages_per_call"] = int(
-        KeyValue.objects.get_or_create(
-            key="stack_pages_per_call", defaults={"value": 100}
-        )[0].value
+    submit_button = browser.find_element(By.ID, "submit-query")
+    submit_button.click()
+
+    results_button = browser.wait_for_element_attr_val(
+        By.ID, "resultSetsButton", "href", lambda v: "revisionid" not in v
     )
 
-    data["key"] = settings.CONFIG.get("STACK_KEY", None)
-
-    if not data["key"]:
-        raise ValueError("STACK_KEY must be set in the environment")
-
-    return data
-
-
-def _insert_profiles(profiles: List[Profile], existing_profiles: Set[Tuple]):
-    """
-    This function inserts the profiles and their skills to the database.
-
-    Args:
-        profiles (List[Profile]): The profiles to insert.
-        existing_profiles (Set[Tuple]): The existing profiles in the database.
-    """
-
-    # Insert Profiles
-    inserted_profiles = Profile.objects.bulk_create(profiles)
-
-    # Insert their skills
-    skills = get_skills_from_iterable(profiles, ["content"])
-    ProfileSkill.objects.bulk_create(
-        [
-            ProfileSkill(profile_id=profile.id, skill_id=skill_id)
-            for i, profile in enumerate(profiles)
-            for skill_id in skills[i]
-        ]
-    )
-
-    logger.info(f"Inserted {len(profiles)} new profiles and their skills.")
-
-    profiles.clear()
-    existing_profiles.update([(p.source, p.source_id) for p in inserted_profiles])
-
-
-class StackAPIWrapper(StackAPI):
-    """
-    This is a wrapper of the StackAPI class that in case of quota limit being reached,
-    inserts the profiles to the database and exits.
-    """
-
-    def __init__(self, profiles, existing_profiles, *args, **kwargs):
-        self.profiles = profiles
-        self.existing_profiles = existing_profiles
-        super().__init__(*args, **kwargs)
-
-    def fetch(self, *args, **kwargs):
-        res = super().fetch(*args, **kwargs)
-
-        if res["quota_remaining"] == 0:
-            logger.info(
-                f"Inserting {len(self.profiles)} new profiles and their skills and exiting due to rate limit."
-            )
-
-            DATA = _load_data()
-            _insert_profiles(self.profiles, self.existing_profiles)
-
-            KeyValue.objects.filter(key="stack_current_page").update(
-                value=DATA["current_page"] + DATA["pages_per_call"]
-            )
-
-            exit()
-
-        return res
+    results_button.click()
+    browser.wait_for_download("QueryResults.csv")
+    df = pd.read_csv("QueryResults.csv")
+    os.remove("QueryResults.csv")
+    return df
 
 
 def get_profiles():
     """
-    Rate limit notes:
-    The limit is 30 requests/sec and 10k requests/day. The library will handle the rate limiting.
-    Maximum page number equals to 25 for anonymous users, so we authenticate using key.
-    We can maybe ask for more quota, but it's not necessary for now.
+    This function uses selenium to login into stack exchange data explorer and extract profiles from the database.
+    It could make more operations in the db, but don't wanna risk getting timed out.
 
-    Each call of this routine gets (default:100 pages) of profiles for each site in the stack.json file (currently 14), makes 1400 calls in total.
-    Each page has 100 profiles, so we get 140k profiles per routine call, most of them are dropped because of location.
-    For each non dropped profile we get their top 100 tags by doing an additional call.
+    This routine shouldn't be called too often, it could result to captcha.
 
-    With a really rough estimation that 95% of the profiles are dropped:
-        * We get around 7k profiles per routine call.
-        * We make around 8k requests per routine call. We can risk and call this twice a day, worst case scenario the script will handle the rate limiting gracefully.
-
-    The number of received pages is stored to the database so we can continue where we left off the next time.
-
-    ## Performance notes
-    * Most of the time is spent on the networking, although on my computer running on CPU it takes around 6m for 1000 profiles. This depends a lot on the network speed.
+    ## Performance considerations
+    * The tags result to different embedding each, so the batch size needs to be small and it takes a lot of time.
+    * It takes around 1m to get 100 profiles, running on CPU. On a 3060Ti it takes around 30s.
+    * On batch size = 5000 it takes around 5G of RAM or VRAM.
+    * Quick math for CPU: 14 sites * 500 profiles per batch * 10 batches per call =
     """
 
-    BATCH_SIZE = 1000
-    DATA = _load_data()
+    BATCH_SIZE = 500
+    BATCHES_PER_CALL = 10
 
-    # A string defining the fields of users we are interested in, generated in stack exchange docs
-    USER_FILTER = "!BTeB3SpwRBAFVn(azP__UHTyNU1PPQ"
-    TAG_FILTER = "!T.BkwD1MdX1SlETSvh"
-
-    # It's really important to not change the reference of the profiles list or existing_profiles set,
-    # because the wrapper uses it for graceful exit upon rate limit.
-    existing_profiles = set(
-        Profile.objects.filter(source__startswith="STACK-").values_list(
-            "source", "source_id"
-        )
+    offset = int(
+        KeyValue.objects.get_or_create(
+            key="stack_current_offset", defaults={"value": 0}
+        )[0].value
     )
 
-    profiles = []
-    pages = list(
-        range(
-            DATA["current_page"] + 1, DATA["current_page"] + DATA["pages_per_call"] + 1
-        )
-    )
+    with open("api/tasks/data/stack.json", "r") as f:
+        sites = json.load(f)["interesting_stacks"]
 
-    sites = [
-        StackAPIWrapper(profiles, existing_profiles, site, max_pages=1, key=DATA["key"])
-        for site in DATA["interesting_stacks"]
-    ]
+    with open("api/tasks/data/stack_query.sql", "r") as f:
+        query_base = f.read()
 
-    for page, site in itertools.product(pages, sites):
-        res = site.fetch("users", page=page, filter=USER_FILTER)
+    existing_profiles = set(Profile.objects.values_list("source", "source_id"))
 
-        if not "items" in res:
-            logger.info(f"Page {page} is empty for {site._name}.")
-            continue
+    browser = login()
 
-        for p in res["items"]:
-            if (
-                # Shouldn't be in the database already
-                (f"STACK-{site._name}", p["user_id"]) not in existing_profiles
-                # Must be in EU
-                and "location" in p
-                and re.match(DATA["location_regex"], p["location"], re.IGNORECASE)
-            ):
+    for _ in range(BATCHES_PER_CALL):
+        for site in sites:
+            query = query_base.replace("@offset", str(offset)).replace(
+                "@next", str(BATCH_SIZE)
+            )
 
-                tags = site.fetch(
-                    "users/{ids}/tags",
-                    ids=[p["user_id"]],
-                    filter=TAG_FILTER,
-                    max_pages=1,
-                )
+            profiles = execute_query(browser, site, query)
 
-                profiles.append(
-                    Profile(
-                        full_name=p["display_name"],
-                        location=p["location"],
-                        content=(
-                            (p["about_me"] if "about_me" in p else "")
-                            + "\n\nTags: "
-                            + ";".join([tag["name"] for tag in tags["items"]])
-                        ),
-                        url=p["link"],
-                        source=f"STACK-{site._name}",
-                        source_id=p["user_id"],
-                    )
-                )
+            profiles.rename(
+                columns={
+                    "UserId": "source_id",
+                    "DisplayName": "full_name",
+                    "Location": "location",
+                },
+                inplace=True,
+            )
 
-        if len(profiles) >= BATCH_SIZE or (page == pages[-1] and site == sites[-1]):
-            _insert_profiles(profiles, existing_profiles)
+            profiles["source_id"] = profiles["source_id"].astype(str)
+            profiles["content"] = profiles["AboutMe"] + profiles["Tags"]
+            profiles["source"] = f"stack-{site}"
 
-    KeyValue.objects.filter(key="stack_current_page").update(
-        value=DATA["current_page"] + DATA["pages_per_call"]
-    )
+            profiles.drop(columns=["AboutMe", "Tags"], inplace=True)
+            profiles.dropna(subset=["content"], inplace=True)
+
+            inserted_profiles = Profile.objects.bulk_create(
+                [
+                    Profile(**profile)
+                    for profile in profiles.to_dict(orient="records")
+                    if (profile["source"], profile["source_id"])
+                    not in existing_profiles
+                ]
+            )
+
+            skills = get_skills_from_iterable(inserted_profiles, ["content"])
+
+            ProfileSkill.objects.bulk_create(
+                [
+                    ProfileSkill(profile_id=profile.id, skill_id=skill_id)
+                    for i, profile in enumerate(inserted_profiles)
+                    for skill_id in skills[i]
+                ]
+            )
+
+            existing_profiles.update(
+                [(p.source, p.source_id) for p in inserted_profiles]
+            )
+
+            logger.info(
+                f"Inserted {len(inserted_profiles)} new profiles and their skills from {site}."
+            )
+
+        offset += BATCH_SIZE
+        KeyValue.objects.filter(key="stack_current_offset").update(value=offset)

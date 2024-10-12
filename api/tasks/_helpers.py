@@ -62,7 +62,7 @@ def _get_skill_extractor() -> SkillExtractor:
 
     global skill_extractor
     if skill_extractor is None:
-        skill_extractor = SkillExtractor()
+        skill_extractor = SkillExtractor(device="cuda")
     return skill_extractor
 
 
