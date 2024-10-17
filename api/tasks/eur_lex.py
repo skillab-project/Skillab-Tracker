@@ -7,7 +7,7 @@ import bs4 as bs
 import requests
 
 from api.models import KeyValue, LawPolicy, LawPolicySkill
-from api.tasks._helpers import get_skills_from_iterable
+from api.tasks._helpers import get_skills_from_iterable, url_to_text
 
 
 SOURCE = "eur_lex"
@@ -77,13 +77,16 @@ def query_eur_lex(
     soup = bs.BeautifulSoup(response.text, "xml")
     results = []
 
-    # Can also fetch the full-text if needed from url,
-    # although would need many requests to get and and many resources to extract skills afterwards.
     for result in soup.find_all("result"):
+        urls = result.find_all("document_link", {"type": ["pdf", "html"]})
+        url = urls[0].text if urls else None
+        summary = url_to_text(url)
+
         results.append(
             {
                 "title": result.find("EXPRESSION_TITLE").text,
-                "url": d.text if (d := result.find("document_link")) else None,
+                "summary": summary,
+                "url": url,
                 "type": safe_select_first(
                     result, "NOTICE > WORK > WORK_HAS_RESOURCE-TYPE > PREFLABEL"
                 ),
@@ -127,20 +130,14 @@ def get_eur_lex_data():
     We get 100 results per page, so we need to make 3000 requests.
 
     ## Performance notes
-    * On my machine, this script takes around 1m for 1000 results when extracting skills from title.
-    So, 30k results will take around 30m.
-    * When not extracting skills, the script takes around 0.5m for 1000 results.
-    30k results will take around 15m.
-    * Including full texts (from URL) would increase this time by so much.
-        * Full texts need 1 request per publication.
-        * Contain multiple sentences, so multiple embeddings should be created and compared.
+
     """
 
     last_time_called = KeyValue.objects.get_or_create(
         key="eur_lex_last_time", defaults={"value": "01/01/1500"}
     )[0].value
 
-    BATCH_SIZE = 1000
+    BATCH_SIZE = 100
     has_next = True
     page = 1
     batch = []
@@ -160,7 +157,7 @@ def get_eur_lex_data():
         )
 
         if not has_next or len(batch) >= BATCH_SIZE:
-            skills = get_skills_from_iterable(batch, ["title"])
+            skills = get_skills_from_iterable(batch, ["title", "summary"])
 
             inserted_policy_ids = [p.id for p in LawPolicy.objects.bulk_create(batch)]
             LawPolicySkill.objects.bulk_create(

@@ -1,12 +1,17 @@
-from typing import List, Iterable, Dict
+from typing import List, Iterable, Dict, Union
+from io import BytesIO
 import requests
 import zipfile
 import os
 
+
 from django.conf import settings
+from bs4 import BeautifulSoup as soup
 from django.db import models
 import requests as req
 import pandas as pd
+from PyPDF2 import PdfReader
+from summa.summarizer import summarize
 
 
 def download_file(url: str) -> str:
@@ -140,3 +145,39 @@ def source_id_to_db_iterable(
     )
 
     return list(map(lambda x: mapper[x], source_ids))
+
+
+def url_to_text(url: Union[str, None], max_words=300) -> str:
+    """
+    This function receives a URL and returns the text from the page.
+
+    Args:
+        url (str): The URL of the page to get the file containing the text from.
+
+    Returns:
+        str: The text from the file contained in the URL.
+    """
+
+    if not url:
+        return ""
+
+    res = req.get(url)
+
+    if "pdf" in url.lower():
+        mem_pdf = BytesIO(res.content)
+        try:
+            pdf_file = PdfReader(mem_pdf)
+            text = " ".join([page.extract_text() for page in pdf_file.pages]).strip()
+        except Exception:
+            text = ""
+
+    elif "html" in url.lower():
+        text = soup(res.text, "html.parser").get_text().strip()
+    else:
+        return ""
+
+    # Processing more than 10k words takes a lot of memory, we still get around 20 pages.
+    words = text.split()[:10_000]
+    text = " ".join(words)
+
+    return summarize(text, words=max_words)
