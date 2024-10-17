@@ -50,6 +50,11 @@ class EscoSkill(models.Model):
         default=list,
         help_text="The levels of the skill in traversal paths",
     )
+    children = ArrayField(
+        models.CharField(max_length=255),
+        default=list,
+        help_text="The children (direct descendants) of the skill",
+    )
 
     def __str__(self):
         return self.label

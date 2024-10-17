@@ -95,6 +95,7 @@ def insert_skills():
 
     # parents of a skill
     parents = relationships.groupby("conceptUri")["broaderUri"].apply(list).to_dict()
+    children = relationships.groupby("broaderUri")["conceptUri"].apply(list).to_dict()
 
     # Ancestors
     ancestors = skills["conceptUri"].map(
@@ -116,6 +117,7 @@ def insert_skills():
     skills["traversal_levels"] = skills["traversal_ancestors"].map(
         _levels_from_ancestors
     )
+    skills["children"] = skills["conceptUri"].map(lambda x: children.get(x, []))
 
     skills = [
         EscoSkill(
@@ -131,6 +133,7 @@ def insert_skills():
             language_levels=row["language_levels"],
             skill_levels=row["skill_levels"],
             traversal_levels=row["traversal_levels"],
+            children=row["children"],
         )
         for _, row in skills.iterrows()
     ]
