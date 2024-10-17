@@ -1,8 +1,6 @@
 from typing import Tuple, Callable, Dict, List
 import datetime
 import logging
-import random
-import time
 
 from linkedin_api import Linkedin
 from django.conf import settings
@@ -35,9 +33,7 @@ def _create_client() -> (
             - get_organization: A function that fetches an organization from LinkedIn.
     """
 
-    SLEEP_MIN = 0.2
-    SLEEP_MAX = 0.8
-    sleep = lambda: time.sleep(random.uniform(SLEEP_MIN, SLEEP_MAX))
+    # Extra sleep time is not needed, linkedin-api already has a sleep function
 
     try:
         api = Linkedin(
@@ -47,15 +43,24 @@ def _create_client() -> (
         raise ValueError("Check environmental variables for LinkedIn")
 
     def get_job(job_listing: Dict) -> Job:
-        sleep()
-
         job_dict = api.get_job(
             job_listing["trackingUrn"].replace("urn:li:jobPosting:", "")
         )
 
-        organization_id = job_dict["companyDetails"][
+        # Some job listings don't have a linked company/organization
+        job_company_key = (
             "com.linkedin.voyager.deco.jobs.web.shared.WebCompactJobPostingCompany"
-        ]["company"].replace("urn:li:fs_normalized_company:", "")
+        )
+
+        if (
+            "companyDetails" in job_dict
+            and job_company_key in job_dict["companyDetails"]
+        ):
+            organization_id = job_dict["companyDetails"][job_company_key][
+                "company"
+            ].replace("urn:li:fs_normalized_company:", "")
+        else:
+            organization_id = None
 
         return Job(
             organization_id=organization_id,
@@ -70,7 +75,6 @@ def _create_client() -> (
         )
 
     def get_organization(organization_id: str) -> Organization:
-        sleep()
         dict_org = api.get_company(organization_id)
 
         location = (
@@ -109,7 +113,6 @@ def get_jobs():
     Could take up to half an hour to fetch the 250 job postings.
 
     We can kinda tweak the following parameters:
-        * sleep times
         * number of job postings fetched
         * time period for job postings
     E.g we could make it fetch 250, posts from last 3 hours. That could possible lead to more posts per day.
@@ -141,7 +144,9 @@ def get_jobs():
     jobs = [job for job in jobs if detect(job.description) == "en"]
 
     # Insert organizations to the database
-    organization_ids = [job.organization_id for job in jobs]
+    organization_ids = [
+        job.organization_id for job in jobs if job.organization_id is not None
+    ]
     new_organization_ids = set(organization_ids) - existing_organization_ids
     organizations = Organization.objects.bulk_create(
         [get_organization(org_id) for org_id in new_organization_ids]

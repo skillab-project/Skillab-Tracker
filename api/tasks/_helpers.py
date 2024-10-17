@@ -1,16 +1,12 @@
-from typing import List, Iterable, Dict, Union
+from typing import List, Iterable, Dict
 import requests
 import zipfile
 import os
 
-import torch
-from esco_skill_extractor import SkillExtractor
+from django.conf import settings
 from django.db import models
+import requests as req
 import pandas as pd
-
-
-torch.set_num_threads(os.cpu_count())
-skill_extractor = None
 
 
 def download_file(url: str) -> str:
@@ -52,20 +48,6 @@ def decompress_file(filename: str, exclude: List[str] = []) -> str:
         return directory
 
 
-def _get_skill_extractor() -> SkillExtractor:
-    """
-    This function lazy-loads the SkillExtractor object and returns it.
-
-    Returns:
-        SkillExtractor: The skill-extractor to use.
-    """
-
-    global skill_extractor
-    if skill_extractor is None:
-        skill_extractor = SkillExtractor(device="cuda")
-    return skill_extractor
-
-
 def get_skills_from_dataframe(df: pd.DataFrame, columns: List[str]) -> List[List[str]]:
     """
     This function receives a dataframe and a list of columns and returns a list of lists of skills.
@@ -82,8 +64,10 @@ def get_skills_from_dataframe(df: pd.DataFrame, columns: List[str]) -> List[List
     if len(df) == 0:
         return []
 
-    extractor = _get_skill_extractor()
-    return extractor.get_skills(list(df[columns].apply(lambda x: " ".join(x), axis=1)))
+    texts = list(df[columns].apply(lambda x: " ".join(x), axis=1))
+
+    res = req.post(f"{settings.CONFIG['SKILL_EXTRACTOR_URL']}/extract", json=texts)
+    return res.json()
 
 
 def get_skills_from_iterable(
