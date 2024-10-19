@@ -62,8 +62,6 @@ def insert_skills():
     to insert the skills into the database.
     """
 
-    EscoSkill.objects.all().delete()
-
     skills = pd.concat(
         [
             pd.read_csv(

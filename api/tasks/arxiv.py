@@ -5,7 +5,7 @@ from django.conf import settings
 import pandas as pd
 
 from api.models import Article, ArticleSkill
-from api.tasks._helpers import get_skills_from_dataframe
+from api.tasks._helpers import DatabaseDict, get_skills_from_dataframe
 
 
 logger = logging.getLogger(__name__)
@@ -30,7 +30,7 @@ def get_arxiv_papers():
         raise ValueError("Kaggle username and key not found in settings config")
 
     DATASET_SIZE = 1_700_000
-    CHUNK_SIZE = 1_000
+    CHUNK_SIZE = DatabaseDict().get("ARXIV_CHUNK_SIZE", 1000)
 
     kaggle.api.dataset_download_files("Cornell-University/arxiv", unzip=True)
 

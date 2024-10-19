@@ -4,7 +4,6 @@ import requests
 import zipfile
 import os
 
-
 from django.conf import settings
 from bs4 import BeautifulSoup as soup
 from django.db import models
@@ -12,6 +11,33 @@ import requests as req
 import pandas as pd
 from PyPDF2 import PdfReader
 from summa.summarizer import summarize
+
+from api.models import KeyValue
+
+
+class DatabaseDict:
+    def __init__(self):
+        self.data = dict(list(KeyValue.objects.all().values_list("key", "value")))
+
+    def __getitem__(self, key):
+        data = self.data.get(key)
+        try:
+            return int(data)
+        except ValueError:
+            try:
+                return float(data)
+            except ValueError:
+                return data
+
+    def __setitem__(self, key, value):
+        self.data[key] = str(value)
+        KeyValue.objects.update_or_create(key=key, defaults={"value": str(value)})
+
+    def get(self, key, default=None):
+        if key not in self.data:
+            self.__setitem__(key, default)
+
+        return self.__getitem__(key)
 
 
 def download_file(url: str) -> str:

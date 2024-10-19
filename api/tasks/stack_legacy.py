@@ -7,48 +7,11 @@ import re
 from stackapi import StackAPI
 from django.conf import settings
 
-from api.tasks._helpers import get_skills_from_iterable
-from api.models import Profile, ProfileSkill, KeyValue
+from api.tasks._helpers import DatabaseDict, get_skills_from_iterable
+from api.models import DatabaseDict, Profile, ProfileSkill
 
 
 logger = logging.getLogger(__name__)
-
-
-def _load_data() -> Dict[str, Union[str, List[str]]]:
-    """
-    This function loads the data from the stack.json and the environment.
-
-    Raises:
-        ValueError: If STACK_KEY is not set in the environment
-
-    Returns:
-        Dict[str, Union[str, List[str]]]: The data loaded from the stack.json and the environment.
-    """
-
-    data = {}
-    with open("api/tasks/data/stack.json", "r") as f:
-        data = json.load(f)
-
-    data["location_regex"] = "|".join(data["eu_countries"])
-
-    data["current_page"] = int(
-        KeyValue.objects.get_or_create(key="stack_current_page", defaults={"value": 0})[
-            0
-        ].value
-    )
-
-    data["pages_per_call"] = int(
-        KeyValue.objects.get_or_create(
-            key="stack_pages_per_call", defaults={"value": 100}
-        )[0].value
-    )
-
-    data["key"] = settings.CONFIG.get("STACK_KEY", None)
-
-    if not data["key"]:
-        raise ValueError("STACK_KEY must be set in the environment")
-
-    return data
 
 
 def _insert_profiles(profiles: List[Profile], existing_profiles: Set[Tuple]):
@@ -98,13 +61,13 @@ class StackAPIWrapper(StackAPI):
                 f"Inserting {len(self.profiles)} new profiles and their skills and exiting due to rate limit."
             )
 
-            DATA = _load_data()
             _insert_profiles(self.profiles, self.existing_profiles)
 
-            KeyValue.objects.filter(key="stack_current_page").update(
-                value=DATA["current_page"] + DATA["pages_per_call"]
+            database_dict = DatabaseDict()
+            database_dict["STACK_CURRENT_PAGE"] = (
+                database_dict["STACK_CURRENT_PAGE"]
+                + database_dict["STACK_PAGES_PER_CALL"]
             )
-
             exit()
 
         return res
@@ -132,12 +95,23 @@ def get_profiles():
     * Most of the time is spent on the networking, although on my computer running on CPU it takes around 6m for 1000 profiles. This depends a lot on the network speed.
     """
 
-    BATCH_SIZE = 1000
-    DATA = _load_data()
+    with open("api/tasks/data/stack.json", "r") as f:
+        data = json.load(f)
 
-    # A string defining the fields of users we are interested in, generated in stack exchange docs
+    database_dict = DatabaseDict()
+    # Strings defining fields we're interested in (generated using the StackAPI filter generator)
     USER_FILTER = "!BTeB3SpwRBAFVn(azP__UHTyNU1PPQ"
     TAG_FILTER = "!T.BkwD1MdX1SlETSvh"
+
+    INTERESTING_STACKS = data["interesting_stacks"]
+    LOCATION_REGEX = "|".join(data["eu_countries"])
+    CURRENT_PAGE = database_dict.get("STACK_CURRENT_PAGE", 1)
+    PAGES_PER_CALL = database_dict.get("STACK_PAGES_PER_CALL", 100)
+    BATCH_SIZE = database_dict.get("STACK_BATCH_SIZE", 1000)
+    KEY = settings.CONFIG.get("STACK_KEY", None)
+
+    if data["key"] is None:
+        raise ValueError("STACK_KEY must be set in the environment")
 
     # It's really important to not change the reference of the profiles list or existing_profiles set,
     # because the wrapper uses it for graceful exit upon rate limit.
@@ -148,15 +122,11 @@ def get_profiles():
     )
 
     profiles = []
-    pages = list(
-        range(
-            DATA["current_page"] + 1, DATA["current_page"] + DATA["pages_per_call"] + 1
-        )
-    )
+    pages = list(range(CURRENT_PAGE + 1, CURRENT_PAGE + PAGES_PER_CALL + 1))
 
     sites = [
-        StackAPIWrapper(profiles, existing_profiles, site, max_pages=1, key=DATA["key"])
-        for site in DATA["interesting_stacks"]
+        StackAPIWrapper(profiles, existing_profiles, site, max_pages=1, key=KEY)
+        for site in INTERESTING_STACKS
     ]
 
     for page, site in itertools.product(pages, sites):
@@ -172,7 +142,7 @@ def get_profiles():
                 (f"STACK-{site._name}", p["user_id"]) not in existing_profiles
                 # Must be in EU
                 and "location" in p
-                and re.match(DATA["location_regex"], p["location"], re.IGNORECASE)
+                and re.match(LOCATION_REGEX, p["location"], re.IGNORECASE)
             ):
 
                 tags = site.fetch(
@@ -200,6 +170,4 @@ def get_profiles():
         if len(profiles) >= BATCH_SIZE or (page == pages[-1] and site == sites[-1]):
             _insert_profiles(profiles, existing_profiles)
 
-    KeyValue.objects.filter(key="stack_current_page").update(
-        value=DATA["current_page"] + DATA["pages_per_call"]
-    )
+    database_dict["STACK_CURRENT_PAGE"] = CURRENT_PAGE + PAGES_PER_CALL

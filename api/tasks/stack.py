@@ -12,8 +12,8 @@ from selenium.webdriver.chrome.options import Options
 from django.conf import settings
 import pandas as pd
 
-from api.models import Profile, ProfileSkill, KeyValue
-from api.tasks._helpers import get_skills_from_iterable
+from api.models import Profile, ProfileSkill
+from api.tasks._helpers import DatabaseDict, get_skills_from_iterable
 
 
 logger = logging.getLogger(__name__)
@@ -125,7 +125,7 @@ def execute_query(browser: Browser, site: str, query: str):
         By.ID, "resultSetsButton", "href", lambda v: "revisionid" not in v
     )
 
-    results_button.click()
+    browser.execute_script("arguments[0].click();", results_button)
     browser.wait_for_download("QueryResults.csv")
     df = pd.read_csv("QueryResults.csv")
     os.remove("QueryResults.csv")
@@ -141,19 +141,18 @@ def get_profiles():
 
     ## Performance considerations
     * The tags result to different embedding each, so the batch size needs to be small and it takes a lot of time.
-    * It takes around 1m to get 100 profiles, running on CPU. On a 3060Ti it takes around 30s.
-    * On batch size = 5000 it takes around 5G of RAM or VRAM.
-    * Quick math for CPU: 14 sites * 500 profiles per batch * 10 batches per call =
+    * It takes around 1m to get 100 profiles, running on CPU. On a 3060Ti it takes around 30s to get 1000 profiles.
+    * On batch size = 500 it takes around 5G of RAM or VRAM.
+    * Quick math for CPU: 14 sites * 500 profiles per batch * 5 batches per call we get 35_000 profiles in 350 minutes or 6 hours.
+    * Quick math for GPU: 14 sites * 500 profiles per batch * 5 batches per call we get 35_000 profiles in 17 minutes.
     """
 
-    BATCH_SIZE = 500
-    BATCHES_PER_CALL = 10
+    database_dict = DatabaseDict()
 
-    offset = int(
-        KeyValue.objects.get_or_create(
-            key="stack_current_offset", defaults={"value": 0}
-        )[0].value
-    )
+    BATCH_SIZE = database_dict.get("STACK_BATCH_SIZE", 500)
+    BATCHES_PER_CALL = database_dict.get("STACK_BATCHES_PER_CALL", 5)
+
+    offset = database_dict.get("STACK_CURRENT_OFFSET", 0)
 
     with open("api/tasks/data/stack.json", "r") as f:
         sites = json.load(f)["interesting_stacks"]
@@ -217,4 +216,4 @@ def get_profiles():
             )
 
         offset += BATCH_SIZE
-        KeyValue.objects.filter(key="stack_current_offset").update(value=offset)
+        database_dict["STACK_CURRENT_OFFSET"] = offset

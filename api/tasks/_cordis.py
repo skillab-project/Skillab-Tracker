@@ -11,10 +11,16 @@ from api.models import (
     ProjectSkill,
 )
 
-from api.tasks._helpers import get_skills_from_dataframe, source_id_to_db_id
+from api.tasks._helpers import (
+    get_skills_from_dataframe,
+    source_id_to_db_id,
+    DatabaseDict,
+)
 
 
 logger = logging.getLogger(__name__)
+BATCH_SIZE = DatabaseDict().get("CORDIS_BATCH_SIZE", 1000)
+
 
 FILE_MAPS = {
     "project": {
@@ -113,7 +119,6 @@ def insert_cordis_projects(source: str):
         f"Found {len(projects)} new projects from {source}. Inserting them into batches."
     )
 
-    BATCH_SIZE = 1000
     for i in range(0, len(projects), BATCH_SIZE):
         project_batch = projects.iloc[i : i + BATCH_SIZE]
 

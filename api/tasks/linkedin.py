@@ -6,7 +6,11 @@ from linkedin_api import Linkedin
 from django.conf import settings
 from langdetect import detect
 
-from api.tasks._helpers import get_skills_from_iterable, source_id_to_db_iterable
+from api.tasks._helpers import (
+    DatabaseDict,
+    get_skills_from_iterable,
+    source_id_to_db_iterable,
+)
 from api.models import Job, Organization, OrganizationSkill, JobSkill
 
 
@@ -104,19 +108,22 @@ def _create_client() -> (
 
 def get_jobs():
     """
-    This function fetches at most 250 job postings created within last 6 hours from LinkedIn and filters them by language.
+    This function fetches at most 150 job postings created within last hour from LinkedIn and filters them by language.
     After that they're stored in the database.
 
     We wouldn't want to fetch a lot more than that because a "you're visiting too many pages" challenge might occur.
 
     This routine is really slow because of the sleep function, but it's necessary to avoid the challenge.
-    Could take up to half an hour to fetch the 250 job postings.
+    Could take up to 20 minutes to fetch the 150 job postings.
 
     We can kinda tweak the following parameters:
         * number of job postings fetched
         * time period for job postings
-    E.g we could make it fetch 250, posts from last 3 hours. That could possible lead to more posts per day.
     """
+
+    database_dict = DatabaseDict()
+    LISTED_LAST_SECONDS = database_dict.get("LINKEDIN_LISTED_LAST_SECONDS", 3600)
+    LIMIT = database_dict.get("LINKEDIN_LIMIT", 150)
 
     # Get the existing job and organization IDs to avoid duplicates
     existing_job_ids = set(
@@ -132,7 +139,7 @@ def get_jobs():
     job_listings = [
         job_listing
         for job_listing in search_jobs(
-            location_name="European Union", listed_at=21600, limit=250
+            location_name="European Union", listed_at=LISTED_LAST_SECONDS, limit=LIMIT
         )
         if detect(job_listing["title"]) == "en"
         and job_listing["trackingUrn"].replace("urn:li:jobPosting:", "")

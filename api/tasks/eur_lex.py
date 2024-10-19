@@ -6,11 +6,12 @@ from django.conf import settings
 import bs4 as bs
 import requests
 
-from api.models import KeyValue, LawPolicy, LawPolicySkill
-from api.tasks._helpers import get_skills_from_iterable, url_to_text
+from api.models import LawPolicy, LawPolicySkill
+from api.tasks._helpers import DatabaseDict, get_skills_from_iterable, url_to_text
 
 
 SOURCE = "eur_lex"
+ARBITRARY_OLD = "01/01/1500"
 
 with open("api/tasks/data/eur_lex_envelope.xml", "r") as f:
     QUERY_EUR_LEX_BODY = f.read()
@@ -22,7 +23,7 @@ def query_eur_lex(
     keyword: str = "skill",
     page: int = 1,
     language: str = "en",
-    from_date: str = "01/01/1500",
+    from_date: str = ARBITRARY_OLD,
 ) -> Tuple[bool, List[Dict]]:
     """
     Query the EUR-LEX API for a specific keyword and return the results.
@@ -31,7 +32,7 @@ def query_eur_lex(
         keyword (str, optional): The keyword to filter for. Defaults to "skill".
         page (int, optional): The page to get. Defaults to 1.
         language (str, optional): The language of the document. Defaults to "en".
-        from_date (str, optional): The minimum date of the document. Defaults to "01/01/1500".
+        from_date (str, optional): The minimum date of the document. Defaults to ARBITRARY_OLD.
 
     Raises:
         ValueError: If the EUR_LEX_USERNAME and EUR_LEX_PASSWORD are not set in the configuration file.
@@ -130,14 +131,14 @@ def get_eur_lex_data():
     We get 100 results per page, so we need to make 3000 requests.
 
     ## Performance notes
-
+    It takes around 1m to insert 100 results. So it would take around 5h to insert all the data. 
+    Most time is I/O bound currently.
     """
 
-    last_time_called = KeyValue.objects.get_or_create(
-        key="eur_lex_last_time", defaults={"value": "01/01/1500"}
-    )[0].value
+    database_dict = DatabaseDict()
+    last_time_called = database_dict.get("EUR_LEX_LAST_TIME", ARBITRARY_OLD)
 
-    BATCH_SIZE = 100
+    BATCH_SIZE = database_dict.get("EUR_LEX_BATCH_SIZE", 100)
     has_next = True
     page = 1
     batch = []
@@ -177,6 +178,4 @@ def get_eur_lex_data():
 
         page += 1
 
-    KeyValue.objects.filter(key="eur_lex_last_time").update(
-        value=date.today().strftime("%d/%m/%Y")
-    )
+    database_dict["EUR_LEX_LAST_TIME"] = date.today().strftime("%d/%m/%Y")

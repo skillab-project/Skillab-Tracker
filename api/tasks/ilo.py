@@ -3,14 +3,15 @@ from datetime import datetime, date
 import logging
 import re
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, NavigableString
 import requests
 
 from api.models import KeyValue, LawPublication, LawPublicationSkill
-from api.tasks._helpers import get_skills_from_iterable
+from api.tasks._helpers import DatabaseDict, get_skills_from_iterable
 
 
 SOURCE = "ILO"
+ARBITRARY_OLD = "01/01/1500"
 logger = logging.getLogger(__name__)
 
 
@@ -130,7 +131,8 @@ def _get_publication(url: str) -> Dict[str, str]:
                 t := soup.find(
                     "li",
                     id=lambda v: v and v.startswith("reference"),
-                    text=lambda v: "ISBN" in v.text,
+                    text=lambda v: "ISBN"
+                    in (v if isinstance(v, NavigableString) else v.text),
                 )
             )
             else None
@@ -152,9 +154,8 @@ def get_publications():
     with open("api/tasks/data/ilo_regions.json") as f:
         region_codes = [code_map[region] for region in eval(f.read())]
 
-    last_time_called = KeyValue.objects.get_or_create(
-        key="ilo_last_time", defaults={"value": "01/01/1500"}
-    )[0].value
+    database_dict = DatabaseDict()
+    last_time_called = database_dict.get("ILO_LAST_TIME", ARBITRARY_OLD)
 
     publications = []
     existing_publication_urls = set(
@@ -201,6 +202,4 @@ def get_publications():
 
     logger.info(f"Inserted {len(publications)} new publications and their skills.")
 
-    KeyValue.objects.filter(key="ilo_last_time").update(
-        value=date.today().strftime("%d/%m/%Y")
-    )
+    database_dict["ILO_LAST_TIME"] = date.today().strftime("%d/%m/%Y")

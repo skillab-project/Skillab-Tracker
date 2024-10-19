@@ -103,6 +103,11 @@ class CourseSkillInline(admin.TabularInline):
     extra = 0
 
 
+class LawPublicationSkillInline(admin.TabularInline):
+    model = LawPublicationSkill
+    extra = 0
+
+
 @admin.register(Project)
 class ProjectAdmin(ReadOnly):
     search_fields = ["title"]
@@ -180,6 +185,7 @@ class LawPublicationAdmin(ReadOnly):
     search_fields = ["title", "authors", "summary"]
     list_display = ["title", "source", "source_id"]
     list_filter = ["source"]
+    inlines = [LawPublicationSkillInline]
 
 
 @admin.register(LawPolicy)
@@ -191,6 +197,6 @@ class LawPolicyAdmin(ReadOnly):
 
 
 @admin.register(KeyValue)
-class KeyValueAdmin(ReadOnly):
+class KeyValueAdmin(admin.ModelAdmin):
     search_fields = ["key", "value"]
     list_display = ["key", "value"]
