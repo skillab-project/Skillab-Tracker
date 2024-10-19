@@ -135,3 +135,6 @@ LOGGING = {
         },
     },
 }
+
+NINJA_PAGINATION_CLASS = "ninja.pagination.PageNumberPagination"
+NINJA_PAGINATION_PER_PAGE = 300

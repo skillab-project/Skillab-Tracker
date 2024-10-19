@@ -142,7 +142,7 @@ class OrganizationAdmin(ReadOnly):
 
 @admin.register(EscoSkill)
 class EscoSkillAdmin(ReadOnly):
-    search_fields = ["label", "alternative_labels"]
+    search_fields = ["id", "label", "alternative_labels"]
     list_display = ["id", "label"]
 
 

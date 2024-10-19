@@ -6,7 +6,7 @@ import re
 from bs4 import BeautifulSoup, NavigableString
 import requests
 
-from api.models import KeyValue, LawPublication, LawPublicationSkill
+from api.models import LawPublication, LawPublicationSkill
 from api.tasks._helpers import DatabaseDict, get_skills_from_iterable
 
 

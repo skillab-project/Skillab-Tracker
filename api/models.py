@@ -30,30 +30,18 @@ class EscoSkill(models.Model):
     traversal_ancestors = models.JSONField(
         help_text="The traversal pillar ancestors of the skill (list of lists of strings)",
     )
-    knowledge_levels = ArrayField(
-        models.IntegerField(),
-        default=list,
-        help_text="The levels of the skill in knowledge paths",
+    knowledge_levels = models.JSONField(
+        help_text="The levels of the skill in knowledge paths"
     )
-    language_levels = ArrayField(
-        models.IntegerField(),
-        default=list,
-        help_text="The levels of the skill in language paths",
+    language_levels = models.JSONField(
+        help_text="The levels of the skill in language paths"
     )
-    skill_levels = ArrayField(
-        models.IntegerField(),
-        default=list,
-        help_text="The levels of the skill in skill paths",
+    skill_levels = models.JSONField(help_text="The levels of the skill in skill paths")
+    traversal_levels = models.JSONField(
+        help_text="The levels of the skill in traversal paths"
     )
-    traversal_levels = ArrayField(
-        models.IntegerField(),
-        default=list,
-        help_text="The levels of the skill in traversal paths",
-    )
-    children = ArrayField(
-        models.CharField(max_length=255),
-        default=list,
-        help_text="The children (direct descendants) of the skill",
+    children = models.JSONField(
+        help_text="The children (direct descendants) of the skill"
     )
 
     def __str__(self):
