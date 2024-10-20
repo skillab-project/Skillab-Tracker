@@ -1,6 +1,7 @@
 from django.db import models
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.contrib.postgres.fields import ArrayField
+from django.contrib.postgres.indexes import GinIndex
 from postgres_copy import CopyManager
 
 
@@ -55,6 +56,7 @@ class Project(models.Model):
                 fields=["source", "source_id"], name="unique_source_project"
             )
         ]
+        indexes = [GinIndex(fields=["title", "objective"])]
 
     title = models.CharField(max_length=1024, help_text="Title of the project")
     start_date = models.DateField(
@@ -115,6 +117,8 @@ class Organization(models.Model):
                 fields=["source", "source_id"], name="unique_source_organization"
             )
         ]
+
+        indexes = [GinIndex(fields=["name", "description"])]
 
     name = models.CharField(max_length=255, help_text="Name of the organization")
     description = models.TextField(
@@ -209,6 +213,8 @@ class Article(models.Model):
             )
         ]
 
+        indexes = [GinIndex(fields=["title", "summary"])]
+
     title = models.CharField(max_length=1024, help_text="Title of the article")
     summary = models.TextField(
         null=True,
@@ -299,6 +305,8 @@ class Course(models.Model):
             )
         ]
 
+        indexes = [GinIndex(fields=["title", "description"])]
+
     title = models.CharField(max_length=255, help_text="Title of the course")
     description = models.TextField(
         null=True, blank=True, help_text="Description of the course"
@@ -352,6 +360,8 @@ class Job(models.Model):
                 fields=["source", "source_id"], name="unique_source_job"
             )
         ]
+
+        indexes = [GinIndex(fields=["title", "description", "location"])]
 
     organization = models.ForeignKey(
         Organization,

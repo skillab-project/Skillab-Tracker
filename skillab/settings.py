@@ -126,10 +126,22 @@ LOGGING = {
             "filename": BASE_DIR / "tasks.log",
             "formatter": "verbose",
         },
+        "console": {
+            "class": "logging.StreamHandler",
+        },
+    },
+    "root": {
+        "handlers": ["console"],
+        "level": "ERROR",
     },
     "loggers": {
         "api.tasks": {
             "handlers": ["tasks"],
+            "level": "INFO",
+            "propagate": False,
+        },
+        "django": {
+            "handlers": ["console"],
             "level": "INFO",
             "propagate": False,
         },

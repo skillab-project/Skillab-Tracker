@@ -1,0 +1,81 @@
+from typing import List
+
+from ninja import Router, Form
+from ninja.pagination import paginate
+
+from api.schemas import *
+from api.models import *
+
+
+router = Router()
+
+
+# ---------------------- Skills ----------------------
+@router.post("skills", tags=["Skill"], response=List[EscoSkillSchema])
+@paginate
+def get_skills(request, filters: EscoSkillFilter = Form(...)):
+    return filters.filter(EscoSkill.objects.all())
+
+
+# ---------------------- Projects ----------------------
+@router.post("projects", tags=["Project"], response=List[ProjectSchema])
+@paginate
+def get_projects(request, filters: ProjectFilter = Form(...)):
+    return filters.filter(Project.objects.all()).prefetch_related(
+        "skills", "organizations"
+    )
+
+
+@router.get("project/sources", tags=["Project"], response=List[str])
+def get_project_sources(request):
+    return Project.objects.values_list("source", flat=True).distinct()
+
+
+# ---------------------- Organizations ----------------------
+@router.post("organizations", tags=["Organization"], response=List[OrganizationSchema])
+@paginate
+def get_organizations(request, filters: OrganizationFilter = Form(...)):
+    return filters.filter(Organization.objects.all()).prefetch_related(
+        "skills", "projects"
+    )
+
+
+@router.get("organization/sources", tags=["Organization"], response=List[str])
+def get_organization_sources(request):
+    return Organization.objects.values_list("source", flat=True).distinct()
+
+
+# ---------------------- Articles ----------------------
+@router.post("articles", tags=["Article"], response=List[ArticleSchema])
+@paginate
+def get_articles(request, filters: ArticleFilter = Form(...)):
+    return filters.filter(Article.objects.all()).prefetch_related("skills")
+
+
+@router.get("article/sources", tags=["Article"], response=List[str])
+def get_article_sources(request):
+    return Article.objects.values_list("source", flat=True).distinct()
+
+
+# ---------------------- Courses ----------------------
+@router.post("courses", tags=["Course"], response=List[CourseSchema])
+@paginate
+def get_courses(request, filters: CourseFilter = Form(...)):
+    return filters.filter(Course.objects.all()).prefetch_related("skills")
+
+
+@router.get("course/sources", tags=["Course"], response=List[str])
+def get_course_sources(request):
+    return Course.objects.values_list("source", flat=True).distinct()
+
+
+# ---------------------- Jobs ----------------------
+@router.post("jobs", tags=["Job"], response=List[JobSchema])
+@paginate
+def get_jobs(request, filters: JobFilter = Form(...)):
+    return filters.filter(Job.objects.all()).prefetch_related("skills")
+
+
+@router.get("job/sources", tags=["Job"], response=List[str])
+def get_job_sources(request):
+    return Job.objects.values_list("source", flat=True).distinct()

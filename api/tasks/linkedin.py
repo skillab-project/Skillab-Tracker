@@ -121,6 +121,9 @@ def get_jobs():
         * time period for job postings
     """
 
+    Organization.objects.filter(source=SOURCE).delete()
+    Job.objects.filter(source=SOURCE).delete()
+
     database_dict = DatabaseDict()
     LISTED_LAST_SECONDS = database_dict.get("LINKEDIN_LISTED_LAST_SECONDS", 3600)
     LIMIT = database_dict.get("LINKEDIN_LIMIT", 150)
@@ -139,7 +142,7 @@ def get_jobs():
     job_listings = [
         job_listing
         for job_listing in search_jobs(
-            location_name="European Union", listed_at=LISTED_LAST_SECONDS, limit=LIMIT
+            location_name="EMEA", listed_at=LISTED_LAST_SECONDS, limit=LIMIT
         )
         if detect(job_listing["title"]) == "en"
         and job_listing["trackingUrn"].replace("urn:li:jobPosting:", "")
@@ -174,11 +177,16 @@ def get_jobs():
     )
 
     # Update the organization_id of the jobs to the real database ids
-    db_organization_ids = source_id_to_db_iterable(
-        organization_ids, Organization, SOURCE
+    db_organization_ids_map = dict(
+        Organization.objects.filter(source_id__in=organization_ids).values_list(
+            "source_id", "id"
+        )
     )
+
     for i in range(len(jobs)):
-        jobs[i].organization_id = db_organization_ids[i]
+        jobs[i].organization_id = db_organization_ids_map.get(
+            jobs[i].organization_id, None
+        )
 
     # Insert jobs to the database
     job_ids = [job.id for job in Job.objects.bulk_create(jobs)]

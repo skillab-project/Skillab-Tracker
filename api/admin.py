@@ -131,7 +131,7 @@ class ProjectAdmin(ReadOnly):
 class OrganizationAdmin(ReadOnly):
     search_fields = ["name", "country", "city", "postcode", "street"]
     list_display = ["name", "country", "city", "postcode", "street"]
-    list_filter = ["country"]
+    list_filter = ["source", "country"]
 
     inlines = [
         ProjectOrganizationInline,
