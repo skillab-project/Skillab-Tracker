@@ -9,7 +9,7 @@ from api.models import EscoSkill
 
 
 # Depends on available memory and task. Some tags have longer texts -> more embeddings -> more memory
-BATCH_SIZE = 250
+BATCH_SIZE = 100
 
 
 class Command(BaseCommand):

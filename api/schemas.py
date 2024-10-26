@@ -148,12 +148,17 @@ class ProjectFilter(FilterSchema):
         example=[],
     )
 
+    skill_ids: List[str] = Field(
+        None,
+        q="skills__skill_id__in",
+        description="Only projects that have these skills will be returned",
+        example=[
+            "http://data.europa.eu/esco/skill/103f7814-d262-4df6-a1b6-759bc51f76cb"
+        ],
+    )
+
     keywords: List[str] = Field(
         None,
-        q=[
-            "title__icontains",
-            "objective__icontains",
-        ],
         description="A keyword that must be included in project's title or objective",
         example=["software"],
     )
@@ -221,6 +226,13 @@ class OrganizationFilter(FilterSchema):
         example=[],
     )
 
+    skill_ids: List[str] = Field(
+        None,
+        q="skills__skill_id__in",
+        description="Only organizations that have these skills will be returned",
+        example=None,
+    )
+
     keywords: List[str] = Field(
         None,
         description="Keywords that must be included in organization's name or description",
@@ -273,6 +285,15 @@ class ArticleFilter(FilterSchema):
         None,
         description="Keywords that must be included in article's title, abstract or journal",
         example=["python"],
+    )
+
+    skill_ids: List[str] = Field(
+        None,
+        q="skills__skill_id__in",
+        description="Only articles that have these skills will be returned",
+        example=[
+            "http://data.europa.eu/esco/skill/21d2f96d-35f7-4e3f-9745-c533d2dd6e97"
+        ],
     )
 
     projects: List[int] = Field(
@@ -339,6 +360,15 @@ class CourseFilter(FilterSchema):
         None,
         description="Keywords that must be included in course's title, or description",
         example=["python"],
+    )
+
+    skill_ids: List[str] = Field(
+        None,
+        q="skills__skill_id__in",
+        description="Only courses that have these skills will be returned",
+        example=[
+            "http://data.europa.eu/esco/skill/ccd0a1d9-afda-43d9-b901-96344886e14d"
+        ],
     )
 
     min_creation_date: date = Field(
@@ -421,6 +451,15 @@ class JobFilter(FilterSchema):
         example=[],
     )
 
+    skill_ids: List[str] = Field(
+        None,
+        q="skills__skill_id__in",
+        description="Only jobs that have these skills will be returned",
+        example=[
+            "http://data.europa.eu/esco/skill/ccd0a1d9-afda-43d9-b901-96344886e14d"
+        ],
+    )
+
     organization_ids: List[int] = Field(
         None,
         q="organization_id__in",
@@ -461,5 +500,219 @@ class JobFilter(FilterSchema):
                 Q(title__icontains=value)
                 | Q(description__icontains=value)
                 | Q(location__icontains=value)
+            )
+        return q
+
+
+# ---------------------- Profiles ----------------------
+class ProfileSchema(ModelSchema):
+    class Meta:
+        model = Profile
+        fields = "__all__"
+
+    skills: List[str]
+
+    @staticmethod
+    def resolve_skills(obj):
+        return obj.skills.values_list("skill_id", flat=True)
+
+
+class ProfileFilter(FilterSchema):
+    ids: List[int] = Field(
+        None,
+        q="id__in",
+        description="A list of IDs that must included in the returned profiles",
+        example=[],
+    )
+
+    skill_ids: List[str] = Field(
+        None,
+        q="skills__skill_id__in",
+        description="Only profiles that have these skills will be returned",
+        example=[
+            "http://data.europa.eu/esco/skill/ccd0a1d9-afda-43d9-b901-96344886e14d"
+        ],
+    )
+
+    keywords: List[str] = Field(
+        None,
+        description="Keywords that must be included in profile's name, content, occupation or location",
+        example=["python"],
+    )
+
+    sources: List[str] = Field(
+        None,
+        q="source__in",
+        description="Only profiles from these sources will be returned",
+        example=["stack-math"],
+    )
+
+    def filter_keywords(self, values: List[str]) -> Q:
+        q = Q()
+        for value in values or []:
+            q &= (
+                Q(full_name__icontains=value)
+                | Q(content__icontains=value)
+                | Q(occupation__icontains=value)
+                | Q(location__icontains=value)
+            )
+        return q
+
+
+# ---------------------- Law Policies ----------------------
+class LawPolicySchema(ModelSchema):
+    class Meta:
+        model = LawPolicy
+        fields = "__all__"
+
+    skills: List[str]
+
+    @staticmethod
+    def resolve_skills(obj):
+        return obj.skills.values_list("skill_id", flat=True)
+
+
+class LawPolicyFilter(FilterSchema):
+    ids: List[int] = Field(
+        None,
+        q="id__in",
+        description="A list of IDs that must included in the returned law policies",
+        example=[],
+    )
+
+    skill_ids: List[str] = Field(
+        None,
+        q="skills__skill_id__in",
+        description="Only law policies that have these skills will be returned",
+        example=[],
+    )
+
+    keywords: List[str] = Field(
+        None,
+        description="Keywords that must be included in law policy's title, summary, or authors",
+        example=["software"],
+    )
+
+    min_publication_date: date = Field(
+        None,
+        q="publication_date__gte",
+        description="The publication date must be greater than or equal to this value",
+        example="",
+    )
+
+    max_publication_date: date = Field(
+        None,
+        q="publication_date__lte",
+        description="The publication date must be less than or equal to this value",
+        example="",
+    )
+
+    min_page_count: int = Field(
+        None,
+        q="page_count__gte",
+        description="The page count must be greater than or equal to this value",
+        example="",
+    )
+
+    max_page_count: int = Field(
+        None,
+        q="page_count__lte",
+        description="The page count must be less than or equal to this value",
+        example="",
+    )
+
+    type: str = Field(
+        None,
+        description="Only law policies with this type will be returned",
+        example="",
+    )
+
+    sources: List[str] = Field(
+        None,
+        q="source__in",
+        description="Only law policies from these sources will be returned",
+        example=["eur_lex"],
+    )
+
+    def filter_keywords(self, values: List[str]) -> Q:
+        q = Q()
+        for value in values or []:
+            q &= (
+                Q(title__icontains=value)
+                | Q(summary__icontains=value)
+                | Q(authors__icontains=value)
+            )
+        return q
+
+
+# ---------------------- Law Publications ----------------------
+class LawPublicationSchema(ModelSchema):
+    class Meta:
+        model = LawPublication
+        fields = "__all__"
+
+    skills: List[str]
+
+    @staticmethod
+    def resolve_skills(obj):
+        return obj.skills.values_list("skill_id", flat=True)
+
+
+class LawPublicationFilter(FilterSchema):
+    ids: List[int] = Field(
+        None,
+        q="id__in",
+        description="A list of IDs that must included in the returned law publications",
+        example=[],
+    )
+
+    skill_ids: List[str] = Field(
+        None,
+        q="skills__skill_id__in",
+        description="Only law publications that have these skills will be returned",
+        example=[],
+    )
+
+    keywords: List[str] = Field(
+        None,
+        description="Keywords that must be included in law publication's title, authors, summary",
+        example=["Greece"],
+    )
+
+    isbns: List[str] = Field(
+        None,
+        q="isbn__in",
+        description="Only law publications with these ISBNs will be returned",
+        example=[],
+    )
+
+    publication_date_min: date = Field(
+        None,
+        q="publication_date__gte",
+        description="The publication date must be greater than or equal to this value",
+        example="",
+    )
+
+    publication_date_max: date = Field(
+        None,
+        q="publication_date__lte",
+        description="The publication date must be less than or equal to this value",
+        example="",
+    )
+
+    sources: List[str] = Field(
+        None,
+        q="source__in",
+        description="Only law publications from these sources will be returned",
+        example=["ILO"],
+    )
+
+    def filter_keywords(self, values: List[str]) -> Q:
+        q = Q()
+        for value in values or []:
+            q &= (
+                Q(title__icontains=value)
+                | Q(authors__icontains=value)
+                | Q(summary__icontains=value)
             )
         return q

@@ -79,3 +79,41 @@ def get_jobs(request, filters: JobFilter = Form(...)):
 @router.get("job/sources", tags=["Job"], response=List[str])
 def get_job_sources(request):
     return Job.objects.values_list("source", flat=True).distinct()
+
+
+# ---------------------- Profiles ----------------------
+@router.post("profiles", tags=["Profile"], response=List[ProfileSchema])
+@paginate
+def get_profiles(request, filters: ProfileFilter = Form(...)):
+    return filters.filter(Profile.objects.all()).prefetch_related("skills")
+
+
+@router.get("profile/sources", tags=["Profile"], response=List[str])
+def get_profile_sources(request):
+    return Profile.objects.values_list("source", flat=True).distinct()
+
+
+# ---------------------- Law Policies ----------------------
+@router.post("law-policies", tags=["LawPolicy"], response=List[LawPolicySchema])
+@paginate
+def get_law_policies(request, filters: LawPolicyFilter = Form(...)):
+    return filters.filter(LawPolicy.objects.all()).prefetch_related("skills")
+
+
+@router.get("law-policy/sources", tags=["LawPolicy"], response=List[str])
+def get_law_policy_sources(request):
+    return LawPolicy.objects.values_list("source", flat=True).distinct()
+
+
+# ---------------------- Law Publications ----------------------
+@router.post(
+    "law-publications", tags=["LawPublication"], response=List[LawPublicationSchema]
+)
+@paginate
+def get_law_publications(request, filters: LawPublicationFilter = Form(...)):
+    return filters.filter(LawPublication.objects.all()).prefetch_related("skills")
+
+
+@router.get("law-publication/sources", tags=["LawPublication"], response=List[str])
+def get_law_publication_sources(request):
+    return LawPublication.objects.values_list("source", flat=True).distinct()

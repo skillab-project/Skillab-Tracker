@@ -1,15 +1,16 @@
 from typing import Callable
+from io import StringIO
 import logging
+import atexit
 import json
-import os
 
 from selenium import webdriver
 from selenium.webdriver.remote.webelement import WebElement
 from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
 from selenium.webdriver.chrome.options import Options
 from django.conf import settings
+import requests as req
 import pandas as pd
 
 from api.models import Profile, ProfileSkill
@@ -19,23 +20,12 @@ from api.tasks._helpers import DatabaseDict, get_skills_from_iterable
 logger = logging.getLogger(__name__)
 
 
-class Browser(webdriver.Chrome):
+class Browser(webdriver.Remote):
     def __init__(self, max_wait_time: float = 360):
         self.max_wait_time = max_wait_time
-        chrome_options = Options()
-        chrome_options.add_argument("--headless")
-        chrome_options.add_argument("--no-sandbox")
-        chrome_options.binary_location = "/opt/chrome-linux64/chrome"
-        chrome_options.add_experimental_option(
-            "prefs",
-            {
-                "download.default_directory": str(settings.BASE_DIR),
-                "download.prompt_for_download": False,
-            },
-        )
-        service = Service("/opt/chromedriver-linux64/chromedriver")
-        super().__init__(service=service, options=chrome_options)
+        super().__init__(options=Options())
         self.implicitly_wait(max_wait_time)
+        atexit.register(self.quit)  # make sure no hanging sessions left
 
     def captcha_check(self):
         if "captcha" in self.current_url:
@@ -62,13 +52,6 @@ class Browser(webdriver.Chrome):
             return elem
 
         return WebDriverWait(self, self.max_wait_time).until(check_driver)
-
-    def wait_for_download(self, filename: str):
-        def check_driver(driver):
-            self.captcha_check()
-            return filename in os.listdir(settings.BASE_DIR)
-
-        WebDriverWait(self, self.max_wait_time).until(check_driver)
 
 
 def login() -> Browser:
@@ -122,14 +105,36 @@ def execute_query(browser: Browser, site: str, query: str):
     submit_button.click()
 
     results_button = browser.wait_for_element_attr_val(
-        By.ID, "resultSetsButton", "href", lambda v: "revisionid" not in v
+        By.ID,
+        "resultSetsButton",
+        "href",
+        lambda v: not ":" in v.replace("https://", ""),
     )
 
-    browser.execute_script("arguments[0].click();", results_button)
-    browser.wait_for_download("QueryResults.csv")
-    df = pd.read_csv("QueryResults.csv")
-    os.remove("QueryResults.csv")
-    return df
+    # Fetch the data via JS and return it
+    # The most hacky way to get the data,
+    # but stack-exchange won't return it when using requests, maybe it tracks the session.
+    href = results_button.get_attribute("href")
+    data = browser.execute_async_script(
+        """
+            const url = arguments[0];
+            const done = arguments[1];
+            fetch(url)
+                .then(response => response.blob())
+                .then(blob => {
+                    const reader = new FileReader();
+                    reader.onload = () => done(reader.result);
+                    reader.readAsText(blob);
+                })
+                .catch(error => done("DATA_ERROR"));
+        """,
+        href,
+    )
+
+    if data == "DATA_ERROR":
+        raise Exception("Data couldn't be fetched")
+
+    return pd.read_csv(StringIO(data))
 
 
 def get_profiles():

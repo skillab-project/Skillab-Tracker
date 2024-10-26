@@ -423,6 +423,8 @@ class Profile(models.Model):
             )
         ]
 
+        indexes = [GinIndex(fields=["full_name", "location", "content", "occupation"])]
+
     full_name = models.CharField(
         null=True, blank=True, max_length=255, help_text="Name of the user."
     )
@@ -482,6 +484,7 @@ class LawPolicy(models.Model):
                 fields=["source", "source_id"], name="unique_source_law_policy"
             )
         ]
+        indexes = [GinIndex(fields=["title", "summary", "authors"])]
 
     title = models.CharField(max_length=2048, help_text="Title of the law/policy")
     summary = models.TextField(
@@ -548,6 +551,7 @@ class LawPublication(models.Model):
                 fields=["source", "source_id"], name="unique_source_law_publication"
             )
         ]
+        indexes = [GinIndex(fields=["title", "authors", "summary"])]
 
     title = models.CharField(max_length=2048, help_text="Title of the law publication")
     authors = models.TextField(
