@@ -10,7 +10,6 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.common.by import By
 from selenium.webdriver.chrome.options import Options
 from django.conf import settings
-import requests as req
 import pandas as pd
 
 from api.models import Profile, ProfileSkill
@@ -23,7 +22,7 @@ logger = logging.getLogger(__name__)
 class Browser(webdriver.Remote):
     def __init__(self, max_wait_time: float = 360):
         self.max_wait_time = max_wait_time
-        super().__init__(options=Options())
+        super().__init__(settings.CONFIG["SELENIUM_URL"], options=Options())
         self.implicitly_wait(max_wait_time)
         atexit.register(self.quit)  # make sure no hanging sessions left
 

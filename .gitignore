@@ -2,3 +2,5 @@
 env/
 __pycache__/
 tasks.log
+dump.bin
+deployment/storage/data/
