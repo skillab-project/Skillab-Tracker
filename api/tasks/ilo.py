@@ -150,6 +150,8 @@ def get_publications():
     Takes around 10m to fetch all publications regarding "skill" in EU (around 250 - some duplicates among regions), depends on the server's mood.
     """
 
+    logger.info("Fetching new publications from ILO.")
+
     code_map = _get_region_code_map()
     with open("api/tasks/data/ilo_regions.json") as f:
         region_codes = [code_map[region] for region in eval(f.read())]

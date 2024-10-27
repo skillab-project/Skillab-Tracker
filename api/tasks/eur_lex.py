@@ -135,6 +135,8 @@ def get_eur_lex_data():
     Most time is I/O bound currently.
     """
 
+    logger.info("Starting to get law policies from EUR-LEX.")
+
     database_dict = DatabaseDict()
     last_time_called = database_dict.get("EUR_LEX_LAST_TIME", ARBITRARY_OLD)
 

@@ -6,11 +6,7 @@ from linkedin_api import Linkedin
 from django.conf import settings
 from langdetect import detect
 
-from api.tasks._helpers import (
-    DatabaseDict,
-    get_skills_from_iterable,
-    source_id_to_db_iterable,
-)
+from api.tasks._helpers import DatabaseDict, get_skills_from_iterable
 from api.models import Job, Organization, OrganizationSkill, JobSkill
 
 
@@ -120,6 +116,8 @@ def get_jobs():
         * number of job postings fetched
         * time period for job postings
     """
+
+    logger.info("Fetching job listings from LinkedIn.")
 
     Organization.objects.filter(source=SOURCE).delete()
     Job.objects.filter(source=SOURCE).delete()

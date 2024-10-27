@@ -23,71 +23,59 @@ class Command(BaseCommand):
     This script is idempotent, so it can be run multiple times without any issues.
     """
 
+    def create_schedule(self, name, func, schedule_type):
+        if not Schedule.objects.filter(name=name).exists():
+            s = Schedule.objects.create(
+                name=name,
+                func=func,
+                schedule_type=schedule_type,
+            )
+            s.next_run = s.calculate_next_run()
+            s.save()
+
     def handle(self, *args, **options):
         database_dict = DatabaseDict()
         username = settings.CONFIG["DB_USER"]
         password = settings.CONFIG["DB_PASSWORD"]
 
         if not User.objects.filter(username=username).exists():
-            User.objects.create_superuser(username, password)
+            User.objects.create_superuser(username=username, password=password)
 
         if EscoSkill.objects.count() == 0:
             insert_skills()
 
-        if Schedule.objects.count() == 0:
-            Schedule.objects.create(
-                name="ArXiv from Kaggle",
-                func="api.tasks.arxiv.get_arxiv_papers",
-                schedule_type=Schedule.MONTHLY,
-            )
-
-            Schedule.objects.create(
-                name="EUR LEX from Soap API",
-                func="api.tasks.eur_lex.get_eur_lex_data",
-                schedule_type=Schedule.WEEKLY,
-            )
-
-            Schedule.objects.create(
-                name="CORDIS FP7 from Cordis bulk csv",
-                func="api.tasks.fp7_cordis.get_fp7_data",
-                schedule_type=Schedule.MONTHLY,
-            )
-
-            Schedule.objects.create(
-                name="CORDIS H2020 from Cordis bulk csv",
-                func="api.tasks.horizon_cordis.get_h2020_data",
-                schedule_type=Schedule.MONTHLY,
-            )
-
-            Schedule.objects.create(
-                name="ILO from scraper",
-                func="api.tasks.ilo.get_publications",
-                schedule_type=Schedule.WEEKLY,
-            )
-
-            Schedule.objects.create(
-                name="LinkedIn from linkedin-api (scraping)",
-                func="api.tasks.linkedin.get_jobs",
-                schedule_type=Schedule.HOURLY,
-            )
-
-            Schedule.objects.create(
-                name="Udemy using api",
-                func="api.tasks.stack.get_profiles",
-                schedule_type=Schedule.DAILY,
-            )
-
-            Schedule.objects.create(
-                name="Stack Exchange from data explorer (selenium)",
-                func="api.tasks.stack.get_profiles",
-                schedule_type=Schedule.DAILY,
-            )
-
-            Schedule.objects.create(
-                name="Udemy using api",
-                func="api.tasks.udemy.get_almost_all_courses",
-                schedule_type=Schedule.WEEKLY,
-            )
+        self.create_schedule(
+            "ArXiv from Kaggle", "api.tasks.arxiv.get_arxiv_papers", Schedule.MONTHLY
+        )
+        self.create_schedule(
+            "EUR LEX from Soap API",
+            "api.tasks.eur_lex.get_eur_lex_data",
+            Schedule.WEEKLY,
+        )
+        self.create_schedule(
+            "CORDIS FP7 from Cordis bulk csv",
+            "api.tasks.fp7_cordis.get_fp7_data",
+            Schedule.MONTHLY,
+        )
+        self.create_schedule(
+            "CORDIS H2020 from Cordis bulk csv",
+            "api.tasks.horizon_cordis.get_h2020_data",
+            Schedule.MONTHLY,
+        )
+        self.create_schedule(
+            "ILO from scraper", "api.tasks.ilo.get_publications", Schedule.WEEKLY
+        )
+        self.create_schedule(
+            "LinkedIn from linkedin-api (scraping)",
+            "api.tasks.linkedin.get_jobs",
+            Schedule.HOURLY,
+        )
+        self.create_schedule(
+            "StackExchange using api", "api.tasks.stack.get_profiles", Schedule.DAILY
+        )
+        self.create_schedule(
+            "Udemy using api", "api.tasks.udemy.get_almost_all_courses", Schedule.WEEKLY
+        )
 
         database_dict["CORDIS_BATCH_SIZE"] = BATCH_SIZE
         database_dict["ARXIV_CHUNK_SIZE"] = BATCH_SIZE

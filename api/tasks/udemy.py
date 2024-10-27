@@ -149,6 +149,8 @@ def get_almost_all_courses():
     So the 210k courses will take around 7h.
     """
 
+    logger.info("Started udemy get almost all courses")
+
     def insert_into_batch(
         batch: List[Dict], courses: List[Dict], existing_courses_ids: List[str]
     ):

@@ -1,3 +1,4 @@
+import logging
 import shutil
 import os
 
@@ -11,6 +12,7 @@ from api.tasks._cordis import (
 
 
 SOURCE = "cordis-h2020"
+logger = logging.getLogger(__name__)
 
 
 def _download_h2020_resources():
@@ -58,6 +60,7 @@ def get_h2020_data():
     - With CUDA acceleration (Nvidia RTX 3060Ti), the process completes in approximately 5 minutes.
     """
 
+    logger.info("Starting the download and insertion of H2020 resources from CORDIS.")
     _download_h2020_resources()
     insert_cordis_projects(SOURCE)
     insert_cordis_organizations(SOURCE)

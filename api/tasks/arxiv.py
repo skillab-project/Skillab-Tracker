@@ -22,6 +22,8 @@ def get_arxiv_papers():
     To use cuda, configure the device parameter in `_helpers.py`.
     """
 
+    logger.info("Starting to get arxiv papers")
+
     try:
         os.environ["KAGGLE_USERNAME"] = settings.CONFIG["KAGGLE_USERNAME"]
         os.environ["KAGGLE_KEY"] = settings.CONFIG["KAGGLE_KEY"]

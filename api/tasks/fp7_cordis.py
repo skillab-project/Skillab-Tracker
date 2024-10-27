@@ -1,3 +1,4 @@
+import logging
 import shutil
 import os
 
@@ -14,6 +15,7 @@ from api.tasks._cordis import (
 
 
 SOURCE = "cordis-fp7"
+logger = logging.getLogger(__name__)
 
 
 def _download_fp7_resources():
@@ -57,6 +59,7 @@ def get_fp7_data():
     - With CUDA acceleration (Nvidia RTX 3060Ti), the process completes in approximately 3 minutes.
     """
 
+    logger.info("Starting FP7 data extraction and insertion process.")
     _download_fp7_resources()
     insert_cordis_projects(SOURCE)
     insert_cordis_organizations(SOURCE)

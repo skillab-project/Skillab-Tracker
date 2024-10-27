@@ -1,6 +1,5 @@
 from django.core.management.base import BaseCommand
 
-from api.tasks.skills import insert_skills
 from api.tasks.arxiv import get_arxiv_papers
 from api.tasks.eur_lex import get_eur_lex_data
 from api.tasks.fp7_cordis import get_fp7_data
@@ -15,7 +14,6 @@ class Command(BaseCommand):
     help = "This command runs all the tasks once to populate the database."
 
     def handle(self, *args, **options):
-        insert_skills()
         get_arxiv_papers()
         get_eur_lex_data()
         get_fp7_data()

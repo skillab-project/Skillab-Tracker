@@ -151,6 +151,8 @@ def get_profiles():
     * Quick math for GPU: 14 sites * 500 profiles per batch * 5 batches per call we get 35_000 profiles in 17 minutes.
     """
 
+    logger.info("Starting to fetch profiles from stack exchange data explorer.")
+
     database_dict = DatabaseDict()
 
     BATCH_SIZE = database_dict.get("STACK_BATCH_SIZE", 500)

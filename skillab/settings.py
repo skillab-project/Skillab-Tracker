@@ -10,7 +10,7 @@ SECRET_KEY = CONFIG["SECRET"]
 
 DEBUG = CONFIG["DEBUG"] == "1"
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = ["*"]  # It's after a reverse proxy so it's safe to have it as *
 
 INSTALLED_APPS = [
     "django.contrib.auth",
@@ -90,6 +90,7 @@ USE_TZ = True
 
 
 STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "static"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -98,6 +99,8 @@ Q_CLUSTER = {
     "recycle": 20,
     "compress": True,
     "cpu_affinity": 1,
+    "workers": 1,
+    "queue_limit": 1,
     "save_limit": 0,
     "max_attempts": 1,  # 1 attempt
     "timeout": 259200,  # Wait up to 3 days for the task to finish

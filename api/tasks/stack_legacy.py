@@ -1,4 +1,4 @@
-from typing import Dict, Union, List, Tuple, Set
+from typing import List, Tuple, Set
 import itertools
 import logging
 import json
@@ -94,6 +94,8 @@ def get_profiles():
     ## Performance notes
     * Most of the time is spent on the networking, although on my computer running on CPU it takes around 6m for 1000 profiles. This depends a lot on the network speed.
     """
+
+    logger.info("Getting profiles from StackExchange [legacy].")
 
     with open("api/tasks/data/stack.json", "r") as f:
         data = json.load(f)

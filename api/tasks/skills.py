@@ -1,4 +1,4 @@
-from typing import Dict, List, Literal
+from typing import Dict, List
 
 import pandas as pd
 

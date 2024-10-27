@@ -8,7 +8,47 @@ A **configurable** and **extensible** tracker that **fetches**, **preprocesses**
 
 ## How install for development
 
+Prerequisites:
+
+1. A postgresql database up and running with the `pg_trgm` extension enabled.
+2. Docker for running selenium, to avoid installing all the weird binaries.
+
+```bash
+  # Installing the dependencies for the server and the cronjob queue
+  pip install -r deployment/requirements.txt
+
+  # Running selenium
+  docker run -d -p 4444:4444 -p 7900:7900 --shm-size="2g" selenium/standalone-chrome:latest
+
+  # Running skill extractor
+  pip install esco-skill-extractor
+  python -m esco_skill_extractor --port 5000
+
+  # Initializing the database
+  python manage.py migrate
+  python manage.py initdb
+  # Optional: python manage.py populatedb
+
+  # Running the server
+  python manage.py runserver
+
+  # Running the cronjob queue
+  python manage.py qcluster
+
+  # Visit http://localhost:8000
+```
+
 ## How to install for production
+
+```bash
+cd deployment
+cp .env.example.prod .env # configure the .env file
+# Optional: cp your-dump-file deployment/storage/dump.bin
+
+touch tasks.log # logs from tasks will be stored here
+docker compose up -d
+# Visit http://localhost
+```
 
 ## How to create a dump and how to use it for restoring.
 
@@ -32,5 +72,4 @@ chmod +x restore.sh
 ./restore.sh
 ```
 
-If the file `deployment/storage/dump.bin` exists docker will use it automatically to restore the database.
-So you can move the dump file to a server and then start the docker container.
+If the file `deployment/storage/dump.bin` exists, docker upon creation will use it automatically to restore the database.

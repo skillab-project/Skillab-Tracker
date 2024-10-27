@@ -47,7 +47,7 @@ class ChildClassAdmin(q_admin.TaskAdmin, ReadOnly):
 class ChildClassAdmin(q_admin.ScheduleAdmin):
     list_display = ["name", "schedule_type", "last_run", "success"]
     list_display_links = ["name"]
-    fields = ["name", "func", "schedule_type", "minutes"]
+    fields = ["name", "func", "schedule_type", "minutes", "next_run"]
 
 
 class ProjectOrganizationInline(admin.TabularInline):

@@ -56,7 +56,13 @@ class Project(models.Model):
                 fields=["source", "source_id"], name="unique_source_project"
             )
         ]
-        indexes = [GinIndex(fields=["title", "objective"])]
+        indexes = [
+            GinIndex(
+                fields=["title", "objective"],
+                opclasses=["gin_trgm_ops", "gin_trgm_ops"],
+                name="project_search",
+            )
+        ]
 
     title = models.CharField(max_length=1024, help_text="Title of the project")
     start_date = models.DateField(
@@ -118,7 +124,13 @@ class Organization(models.Model):
             )
         ]
 
-        indexes = [GinIndex(fields=["name", "description"])]
+        indexes = [
+            GinIndex(
+                fields=["name", "description"],
+                opclasses=["gin_trgm_ops", "gin_trgm_ops"],
+                name="organization_search",
+            )
+        ]
 
     name = models.CharField(max_length=255, help_text="Name of the organization")
     description = models.TextField(
@@ -213,7 +225,13 @@ class Article(models.Model):
             )
         ]
 
-        indexes = [GinIndex(fields=["title", "summary"])]
+        indexes = [
+            GinIndex(
+                fields=["title", "summary"],
+                opclasses=["gin_trgm_ops", "gin_trgm_ops"],
+                name="article_search",
+            )
+        ]
 
     title = models.CharField(max_length=1024, help_text="Title of the article")
     summary = models.TextField(
@@ -305,7 +323,13 @@ class Course(models.Model):
             )
         ]
 
-        indexes = [GinIndex(fields=["title", "description"])]
+        indexes = [
+            GinIndex(
+                fields=["title", "description"],
+                opclasses=["gin_trgm_ops", "gin_trgm_ops"],
+                name="course_search",
+            )
+        ]
 
     title = models.CharField(max_length=255, help_text="Title of the course")
     description = models.TextField(
@@ -361,7 +385,13 @@ class Job(models.Model):
             )
         ]
 
-        indexes = [GinIndex(fields=["title", "description", "location"])]
+        indexes = [
+            GinIndex(
+                fields=["title", "description", "location"],
+                opclasses=["gin_trgm_ops", "gin_trgm_ops", "gin_trgm_ops"],
+                name="job_search",
+            )
+        ]
 
     organization = models.ForeignKey(
         Organization,
@@ -423,7 +453,18 @@ class Profile(models.Model):
             )
         ]
 
-        indexes = [GinIndex(fields=["full_name", "location", "content", "occupation"])]
+        indexes = [
+            GinIndex(
+                fields=["full_name", "location", "content", "occupation"],
+                opclasses=[
+                    "gin_trgm_ops",
+                    "gin_trgm_ops",
+                    "gin_trgm_ops",
+                    "gin_trgm_ops",
+                ],
+                name="profile_search",
+            )
+        ]
 
     full_name = models.CharField(
         null=True, blank=True, max_length=255, help_text="Name of the user."
@@ -484,7 +525,13 @@ class LawPolicy(models.Model):
                 fields=["source", "source_id"], name="unique_source_law_policy"
             )
         ]
-        indexes = [GinIndex(fields=["title", "summary", "authors"])]
+        indexes = [
+            GinIndex(
+                fields=["title", "summary", "authors"],
+                opclasses=["gin_trgm_ops", "gin_trgm_ops", "gin_trgm_ops"],
+                name="law_policy_search",
+            ),
+        ]
 
     title = models.CharField(max_length=2048, help_text="Title of the law/policy")
     summary = models.TextField(
@@ -551,7 +598,13 @@ class LawPublication(models.Model):
                 fields=["source", "source_id"], name="unique_source_law_publication"
             )
         ]
-        indexes = [GinIndex(fields=["title", "authors", "summary"])]
+        indexes = [
+            GinIndex(
+                fields=["title", "authors", "summary"],
+                opclasses=["gin_trgm_ops", "gin_trgm_ops", "gin_trgm_ops"],
+                name="law_publication_search",
+            )
+        ]
 
     title = models.CharField(max_length=2048, help_text="Title of the law publication")
     authors = models.TextField(
