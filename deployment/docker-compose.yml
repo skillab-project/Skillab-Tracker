@@ -1,6 +1,8 @@
 networks:
   storage_network:
   skill_extractor_network:
+  selenium_network:
+  api_network:
 
 services:
   storage:
@@ -20,15 +22,67 @@ services:
     volumes:
       - ./storage/data:/var/lib/postgresql/data/
       - ./storage/postgresql.conf:/etc/postgresql.conf
+      - ./storage/trigram_index.sh:/docker-entrypoint-initdb.d/trigram_index.sh
       - ./storage/restore.sh:/docker-entrypoint-initdb.d/restore.sh
       - ./storage/dump.bin:/dump.bin
     networks:
       - storage_network
   skill_extractor:
     build:
-      context: ./skill_extractor
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: deployment/skill_extractor/Dockerfile
     container_name: skill_extractor
     restart: always
     networks:
       - skill_extractor_network
+  selenium:
+    image: selenium/standalone-chrome
+    container_name: selenium
+    shm_size: 2G
+    restart: always
+    networks:
+      - selenium_network
+  api:
+    build:
+      context: ..
+      dockerfile: deployment/api/Dockerfile
+    container_name: api
+    restart: always
+    volumes:
+      - ./.env:/app/.env
+    networks:
+      - storage_network
+      - api_network
+    depends_on:
+      - storage
+  queue:
+    build:
+      context: ..
+      dockerfile: deployment/queue/Dockerfile
+    container_name: queue
+    volumes:
+      - ./tasks.log:/app/tasks.log
+      - ./.env:/app/.env
+    restart: always
+    networks:
+      - skill_extractor_network
+      - selenium_network
+      - storage_network
+    depends_on:
+      - skill_extractor
+      - selenium
+      - storage
+  web_server:
+    image: nginx
+    restart: always
+    container_name: web_server
+    volumes:
+      - ../static:/static
+      - ../media:/media
+      - ./web_server/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+    networks:
+      - api_network

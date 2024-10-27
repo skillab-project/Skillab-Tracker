@@ -22,4 +22,8 @@ ENV PATH="/root/.cargo/bin:${PATH}"
 RUN pip install --upgrade pip setuptools
 
 RUN pip install esco-skill-extractor
-CMD python -m esco_skill_extractor --port 5000
+
+# Create embeddings so they're stored in the image
+RUN python -c "from esco_skill_extractor import SkillExtractor; SkillExtractor()"
+
+CMD python -m esco_skill_extractor --host 0.0.0.0 --port 5000
