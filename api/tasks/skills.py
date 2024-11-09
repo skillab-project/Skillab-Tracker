@@ -75,6 +75,7 @@ def insert_skills():
         ]
     )
 
+    # We only care about codes for the pillars (K, L, S, T)
     parents_to_pillar = {
         row["conceptUri"]: row["code"]
         for _, row in pd.read_csv(

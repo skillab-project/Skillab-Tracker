@@ -93,6 +93,11 @@ class JobSkillInline(admin.TabularInline):
     extra = 0
 
 
+class JobOccupationInline(admin.TabularInline):
+    model = JobOccupation
+    extra = 0
+
+
 class ProfileSkillInline(admin.TabularInline):
     model = ProfileSkill
     extra = 0
@@ -146,6 +151,12 @@ class EscoSkillAdmin(ReadOnly):
     list_display = ["id", "label"]
 
 
+@admin.register(IscoOccupation)
+class IscoOccupationAdmin(ReadOnly):
+    search_fields = ["id", "label", "alternative_labels"]
+    list_display = ["id", "label"]
+
+
 @admin.register(Article)
 class ArticleAdmin(ReadOnly):
     search_fields = ["title", "summary"]
@@ -169,7 +180,7 @@ class JobAdmin(ReadOnly):
     list_display = ["title", "source", "source_id"]
     list_filter = ["source"]
 
-    inlines = [JobSkillInline]
+    inlines = [JobSkillInline, JobOccupationInline]
 
 
 @admin.register(Profile)

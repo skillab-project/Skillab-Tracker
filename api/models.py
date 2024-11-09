@@ -49,6 +49,31 @@ class EscoSkill(models.Model):
         return self.label
 
 
+class IscoOccupation(models.Model):
+    id = models.CharField(max_length=255, primary_key=True)
+    label = models.CharField(
+        max_length=255, null=True, blank=True, help_text="The label of the occupation"
+    )
+    alternative_labels = ArrayField(
+        models.CharField(max_length=255),
+        default=list,
+        help_text="Alternative labels of the occupation",
+    )
+    description = models.TextField(
+        null=True, blank=True, help_text="Description of the occupation"
+    )
+    ancestors = models.JSONField(
+        help_text="The ancestors of the occupation (list of lists of strings)",
+    )
+    levels = models.JSONField(help_text="The levels of the occupation")
+    children = models.JSONField(
+        help_text="The children (direct descendants) of the occupation"
+    )
+
+    def __str__(self):
+        return self.label
+
+
 class Project(models.Model):
     class Meta:
         constraints = [
@@ -390,7 +415,9 @@ class Job(models.Model):
                 fields=["title", "description", "location"],
                 opclasses=["gin_trgm_ops", "gin_trgm_ops", "gin_trgm_ops"],
                 name="job_search",
-            )
+            ),
+            models.Index(fields=["experience_level"], name="job_experience_level"),
+            models.Index(fields=["type"], name="job_type"),
         ]
 
     organization = models.ForeignKey(
@@ -405,6 +432,18 @@ class Job(models.Model):
     title = models.CharField(max_length=255, help_text="Title of the job")
     description = models.TextField(
         null=True, blank=True, help_text="Description of the job."
+    )
+    experience_level = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        help_text="Experience level required for the job. E.g Junior, Senior, ...",
+    )
+    type = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        help_text="Type of the job. E.g Full-time, Part-time, ...",
     )
     location = models.CharField(
         max_length=255, null=True, blank=True, help_text="Location of the job."
@@ -443,6 +482,24 @@ class JobSkill(models.Model):
 
     def __str__(self):
         return f"{self.skill.label} - {self.job.title}"
+
+
+class JobOccupation(models.Model):
+    job = models.ForeignKey(
+        Job,
+        on_delete=models.CASCADE,
+        related_name="occupations",
+        help_text="The job that is matched with an occupation.",
+    )
+    occupation = models.ForeignKey(
+        IscoOccupation,
+        related_name="jobs",
+        on_delete=models.CASCADE,
+        help_text="The occupation that is matched with a job.",
+    )
+
+    def __str__(self):
+        return f"{self.occupation.label} - {self.job.title}"
 
 
 class Profile(models.Model):

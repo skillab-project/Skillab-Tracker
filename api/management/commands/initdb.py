@@ -5,7 +5,8 @@ from django.conf import settings
 
 from api.tasks._helpers import DatabaseDict
 from api.tasks.skills import insert_skills
-from api.models import EscoSkill
+from api.tasks.occupations import insert_occupations
+from api.models import EscoSkill, IscoOccupation
 
 
 # Depends on available memory and task. Some tags have longer texts -> more embeddings -> more memory
@@ -17,6 +18,7 @@ class Command(BaseCommand):
     This command initializes the database.
     * It creates the admin account using the environment variables.
     * It creates the initial skills.
+    * It creates the initial occupations.
     * It schedules all the tasks to a default schedule.
     * It resets some key-value pairs to their default values.
 
@@ -43,6 +45,9 @@ class Command(BaseCommand):
 
         if EscoSkill.objects.count() == 0:
             insert_skills()
+
+        if IscoOccupation.objects.count() == 0:
+            insert_occupations()
 
         self.create_schedule(
             "ArXiv from Kaggle", "api.tasks.arxiv.get_arxiv_papers", Schedule.MONTHLY
