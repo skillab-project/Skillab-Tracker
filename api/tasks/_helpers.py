@@ -97,7 +97,7 @@ def get_skills_from_dataframe(df: pd.DataFrame, columns: List[str]) -> List[List
 
     texts = list(df[columns].apply(lambda x: " ".join(x), axis=1))
 
-    res = req.post(f"{settings.CONFIG['SKILL_EXTRACTOR_URL']}/extract", json=texts)
+    res = req.post(f"{settings.CONFIG['SKILL_EXTRACTOR_URL']}/extract-skills", json=texts)
     return res.json()
 
 
@@ -123,6 +123,56 @@ def get_skills_from_iterable(
 
     df = pd.DataFrame(iterable)
     return get_skills_from_dataframe(df, fields)
+
+
+def get_occupations_from_dataframe(
+    df: pd.DataFrame, columns: List[str]
+) -> List[List[str]]:
+    """
+    This function receives a dataframe and a list of columns and returns a list of lists of occupations.
+
+    Args:
+        df (pd.DataFrame): The dataframe to extract the occupations from.
+        columns (List[str]): The columns to extract the occupations from (they will be concatenated).
+
+    Returns:
+        List[List[str]]: A list of lists of occupations, where each element of the outer list corresponds to a row in the dataframe.
+    """
+
+    # An expression below gets messed up for dataframes without any rows, so do that check first
+    if len(df) == 0:
+        return []
+
+    texts = list(df[columns].apply(lambda x: " ".join(x), axis=1))
+
+    res = req.post(
+        f"{settings.CONFIG['SKILL_EXTRACTOR_URL']}/extract-occupations", json=texts
+    )
+    return res.json()
+
+
+def get_occupations_from_iterable(
+    iterable: Iterable[object | Dict], fields: List[str]
+) -> List[List[str]]:
+    """
+    This function receives an iterable and a list of fields and returns a list of lists of occupations.
+
+    Args:
+        iterable (Iterable[object | Dict]): The iterable to extract the occupations from.
+        fields (List[str]): The fields to extract the occupations from (they will be concatenated).
+
+    Returns:
+        List[List[str]]: A list of lists of occupations, where each element of the outer list corresponds to an element in the iterable.
+    """
+
+    if len(iterable) == 0:
+        return []
+
+    if not isinstance(iterable[0], dict):
+        iterable = [vars(obj) for obj in iterable]
+
+    df = pd.DataFrame(iterable)
+    return get_occupations_from_dataframe(df, fields)
 
 
 def source_id_to_db_id(

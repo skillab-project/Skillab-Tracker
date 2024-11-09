@@ -412,12 +412,16 @@ class Job(models.Model):
 
         indexes = [
             GinIndex(
-                fields=["title", "description", "location"],
-                opclasses=["gin_trgm_ops", "gin_trgm_ops", "gin_trgm_ops"],
+                fields=["title", "description", "location", "type", "experience_level"],
+                opclasses=[
+                    "gin_trgm_ops",
+                    "gin_trgm_ops",
+                    "gin_trgm_ops",
+                    "gin_trgm_ops",
+                    "gin_trgm_ops",
+                ],
                 name="job_search",
             ),
-            models.Index(fields=["experience_level"], name="job_experience_level"),
-            models.Index(fields=["type"], name="job_type"),
         ]
 
     organization = models.ForeignKey(

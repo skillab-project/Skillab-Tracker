@@ -6,8 +6,12 @@ from linkedin_api import Linkedin
 from django.conf import settings
 from langdetect import detect
 
-from api.tasks._helpers import DatabaseDict, get_skills_from_iterable
-from api.models import Job, Organization, OrganizationSkill, JobSkill
+from api.tasks._helpers import (
+    DatabaseDict,
+    get_skills_from_iterable,
+    get_occupations_from_iterable,
+)
+from api.models import Job, Organization, OrganizationSkill, JobSkill, JobOccupation
 
 
 SOURCE = "linkedin"
@@ -197,6 +201,17 @@ def get_jobs():
             JobSkill(job_id=job_id, skill_id=skill_id)
             for i, job_id in enumerate(job_ids)
             for skill_id in skills[i]
+        ]
+    )
+
+    # Insert occupation of jobs to the database
+    occupations = get_occupations_from_iterable(jobs, ["title", "description"])
+
+    JobOccupation.objects.bulk_create(
+        [
+            JobOccupation(job_id=job_id, occupation_id=occupation_id)
+            for i, job_id in enumerate(job_ids)
+            for occupation_id in occupations[i]
         ]
     )
 
