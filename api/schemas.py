@@ -122,6 +122,70 @@ class EscoSkillFilter(FilterSchema):
         return q
 
 
+# ---------------------- Occupations ----------------------
+class IscoOccupationSchema(ModelSchema):
+    class Meta:
+        model = IscoOccupation
+        fields = "__all__"
+
+
+class IscoOccupationFilter(FilterSchema):
+    ids: List[str] = Field(
+        None,
+        q="id__in",
+        description="A list of IDs that must included in the returned occupations",
+        example=[],
+    )
+
+    keywords: List[str] = Field(
+        None,
+        description="Keywords that must be included in occupations's label, alternative labels or description",
+        example=["programming"],
+    )
+
+    ancestors: List[str] = Field(
+        None,
+        description="A list of ancestor IDs that must be included in skill's knowledge, language, skill or traversal ancestors",
+        example=[],
+    )
+
+    children: List[str] = Field(
+        None,
+        q="children__contains",
+        description="A list of children IDs that must be included in skill's children",
+        example=[],
+    )
+
+    min_level: int = Field(
+        None,
+        q="levels__0__gte",
+        description="All levels must be greater than or equal to this value",
+        example="",
+    )
+    max_level: int = Field(
+        None,
+        q="levels__-1__lte",
+        description="All levels must be less than or equal to this value",
+        example="",
+    )
+
+    def filter_keywords(self, values: List[str]) -> Q:
+        q = Q()
+        for value in values or []:
+            q &= (
+                Q(label__icontains=value)
+                | Q(alternative_labels__icontains=value)
+                | Q(description__icontains=value)
+            )
+
+        return q
+
+    # Regex is used, because contains won't work with json fields as it does with text fields.
+    # It looks for for keys/values in the json field instead.
+    def filter_ancestors(self, values: List[str]) -> Q:
+        return Q(ancestors__regex=r"|".join(values or []))
+
+
 # ---------------------- Projects ----------------------
 class ProjectSchema(ModelSchema):
     class Meta:
@@ -437,11 +501,15 @@ class JobSchema(ModelSchema):
         fields = "__all__"
 
     skills: List[str]
+    occupations: List[str]
 
     @staticmethod
     def resolve_skills(obj):
         return obj.skills.values_list("skill_id", flat=True)
 
+    @staticmethod
+    def resolve_occupations(obj):
+        return obj.occupations.values_list("occupation_id", flat=True)
 
 class JobFilter(FilterSchema):
     ids: List[int] = Field(

@@ -17,6 +17,13 @@ def get_skills(request, filters: EscoSkillFilter = Form(...)):
     return filters.filter(EscoSkill.objects.all())
 
 
+# ---------------------- Occupations ----------------------
+@router.post("occupations", tags=["Occupation"], response=List[IscoOccupationSchema])
+@paginate
+def get_occupations(request, filters: IscoOccupationFilter = Form(...)):
+    return filters.filter(IscoOccupation.objects.all())
+
+
 # ---------------------- Projects ----------------------
 @router.post("projects", tags=["Project"], response=List[ProjectSchema])
 @paginate
@@ -73,7 +80,7 @@ def get_course_sources(request):
 @router.post("jobs", tags=["Job"], response=List[JobSchema])
 @paginate
 def get_jobs(request, filters: JobFilter = Form(...)):
-    return filters.filter(Job.objects.all()).prefetch_related("skills")
+    return filters.filter(Job.objects.all()).prefetch_related("skills", "occupations")
 
 
 @router.get("job/sources", tags=["Job"], response=List[str])
