@@ -8,10 +8,11 @@ from api.tasks.ilo import get_publications
 from api.tasks.linkedin import get_jobs
 from api.tasks.stack import get_profiles
 from api.tasks.udemy import get_almost_all_courses
+from api.tasks.kariera_kickstart import insert_jobs
 
 
 class Command(BaseCommand):
-    help = "This command runs all the tasks once to populate the database."
+    help = "This command runs all the tasks once to populate the database. It most likely will take an eternity to run."
 
     def handle(self, *args, **options):
         get_arxiv_papers()
@@ -22,3 +23,4 @@ class Command(BaseCommand):
         get_jobs()
         get_profiles()
         get_almost_all_courses()
+        insert_jobs()

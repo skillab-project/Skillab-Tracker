@@ -5,3 +5,4 @@ tasks.log
 dump.bin
 deployment/skill_extractor/data
 deployment/storage/data/
+kariera_kickstart.csv

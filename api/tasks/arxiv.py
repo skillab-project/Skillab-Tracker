@@ -86,8 +86,9 @@ def get_arxiv_papers():
             ]
         )
 
-        logger.info(
-            f"Inserted {len(papers)} papers. Chuck {i} of ~{DATASET_SIZE/CHUNK_SIZE} done."
-        )
+        if i % 10 == 0:
+            logger.info(
+                f"Chuck {i} of ~{DATASET_SIZE/CHUNK_SIZE} done."
+            )
 
     os.remove("arxiv-metadata-oai-snapshot.json")

@@ -131,7 +131,7 @@ def get_eur_lex_data():
     We get 100 results per page, so we need to make 3000 requests.
 
     ## Performance notes
-    It takes around 1m to insert 100 results. So it would take around 5h to insert all the data. 
+    It takes around 3m to insert 100 results. So it would take around 15h to insert all the data.
     Most time is I/O bound currently.
     """
 
