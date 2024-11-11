@@ -6,3 +6,4 @@ dump.bin
 deployment/skill_extractor/data
 deployment/storage/data/
 kariera_kickstart.csv
+arxiv-metadata-oai-snapshot.json

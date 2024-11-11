@@ -175,8 +175,8 @@ def get_eur_lex_data():
                 f"Inserted a batch of new publications containing {len(batch)} results."
             )
 
+            existing_ids.extend([law.source_id for law in batch])
             batch = []
-            existing_ids.extend(inserted_policy_ids)
 
         page += 1
 
