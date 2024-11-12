@@ -8,10 +8,10 @@ from postgres_copy import CopyManager
 class EscoSkill(models.Model):
     id = models.CharField(max_length=255, primary_key=True)
     label = models.CharField(
-        max_length=255, null=True, blank=True, help_text="The label of the skill"
+        max_length=2048, null=True, blank=True, help_text="The label of the skill"
     )
     alternative_labels = ArrayField(
-        models.CharField(max_length=255),
+        models.CharField(max_length=2048),
         default=list,
         help_text="Alternative labels of the skill",
     )
@@ -52,10 +52,10 @@ class EscoSkill(models.Model):
 class IscoOccupation(models.Model):
     id = models.CharField(max_length=255, primary_key=True)
     label = models.CharField(
-        max_length=255, null=True, blank=True, help_text="The label of the occupation"
+        max_length=2048, null=True, blank=True, help_text="The label of the occupation"
     )
     alternative_labels = ArrayField(
-        models.CharField(max_length=255),
+        models.CharField(max_length=2048),
         default=list,
         help_text="Alternative labels of the occupation",
     )
@@ -89,7 +89,7 @@ class Project(models.Model):
             )
         ]
 
-    title = models.CharField(max_length=1024, help_text="Title of the project")
+    title = models.CharField(max_length=16384, help_text="Title of the project")
     start_date = models.DateField(
         help_text="Start date of the project", null=True, blank=True
     )
@@ -103,7 +103,7 @@ class Project(models.Model):
         help_text="Objective of the project", null=True, blank=True
     )
     url = models.URLField(
-        max_length=1024,
+        max_length=2048,
         help_text="URL of the project (e.g project's website)",
         null=True,
         blank=True,
@@ -157,14 +157,14 @@ class Organization(models.Model):
             )
         ]
 
-    name = models.CharField(max_length=255, help_text="Name of the organization")
+    name = models.CharField(max_length=16384, help_text="Name of the organization")
     description = models.TextField(
         null=True,
         blank=True,
         help_text="Description of the organization",
     )
     url = models.URLField(
-        max_length=1024,
+        max_length=2048,
         null=True,
         blank=True,
         help_text="URL of organization's website",
@@ -212,7 +212,7 @@ class ProjectOrganization(models.Model):
         help_text="Organization that is part of the project.",
     )
     role = models.CharField(
-        max_length=255,
+        max_length=16384,
         help_text="Role of the organization in the project",
         null=True,
         blank=True,
@@ -258,7 +258,7 @@ class Article(models.Model):
             )
         ]
 
-    title = models.CharField(max_length=1024, help_text="Title of the article")
+    title = models.CharField(max_length=16384, help_text="Title of the article")
     summary = models.TextField(
         null=True,
         blank=True,
@@ -278,14 +278,14 @@ class Article(models.Model):
         null=True,
         blank=True,
         default=None,
-        max_length=1024,
+        max_length=2048,
         help_text="Journal where the article was published",
     )
     url = models.URLField(
         null=True,
         blank=True,
         default=None,
-        max_length=1024,
+        max_length=2048,
         help_text="URL of the article",
     )
     doi = models.CharField(
@@ -356,7 +356,7 @@ class Course(models.Model):
             )
         ]
 
-    title = models.CharField(max_length=255, help_text="Title of the course")
+    title = models.CharField(max_length=16384, help_text="Title of the course")
     description = models.TextField(
         null=True, blank=True, help_text="Description of the course"
     )
@@ -368,7 +368,7 @@ class Course(models.Model):
         help_text="Rating of the course (0-10)",
     )
     price = models.FloatField(null=True, blank=True, help_text="Price of the course")
-    url = models.URLField(max_length=1024, help_text="URL of the course")
+    url = models.URLField(max_length=2048, help_text="URL of the course")
     source = models.CharField(
         max_length=255,
         help_text="Source of the course, from where information was retrieved (e.g Udemy, ...)",
@@ -438,19 +438,19 @@ class Job(models.Model):
         null=True, blank=True, help_text="Description of the job."
     )
     experience_level = models.CharField(
-        max_length=255,
+        max_length=16384,
         null=True,
         blank=True,
         help_text="Experience level required for the job. E.g Junior, Senior, ...",
     )
     type = models.CharField(
-        max_length=255,
+        max_length=16384,
         null=True,
         blank=True,
         help_text="Type of the job. E.g Full-time, Part-time, ...",
     )
     location = models.CharField(
-        max_length=255, null=True, blank=True, help_text="Location of the job."
+        max_length=16384, null=True, blank=True, help_text="Location of the job."
     )
     upload_date = models.DateField(
         null=True, blank=True, help_text="Date when the job was uploaded."
@@ -528,16 +528,16 @@ class Profile(models.Model):
         ]
 
     full_name = models.CharField(
-        null=True, blank=True, max_length=255, help_text="Name of the user."
+        null=True, blank=True, max_length=16384, help_text="Name of the user."
     )
     location = models.CharField(
-        null=True, blank=True, max_length=255, help_text="Location of the user."
+        null=True, blank=True, max_length=16384, help_text="Location of the user."
     )
     content = models.TextField(
         null=True, blank=True, help_text="The content of the user's profile."
     )
     occupation = models.CharField(
-        null=True, blank=True, max_length=255, help_text="Occupation of the user."
+        null=True, blank=True, max_length=16384, help_text="Occupation of the user."
     )
     url = models.URLField(
         null=True,
@@ -594,7 +594,7 @@ class LawPolicy(models.Model):
             ),
         ]
 
-    title = models.CharField(max_length=2048, help_text="Title of the law/policy")
+    title = models.CharField(max_length=16384, help_text="Title of the law/policy")
     summary = models.TextField(
         null=True, blank=True, help_text="Summary of the law/policy"
     )
@@ -610,11 +610,11 @@ class LawPolicy(models.Model):
     type = models.CharField(
         null=True,
         blank=True,
-        max_length=1024,
+        max_length=2048,
         help_text="Type of the law/policy",
     )
     url = models.URLField(
-        max_length=1024,
+        max_length=2048,
         null=True,
         blank=True,
         help_text="URL of the law/policy",
@@ -667,7 +667,7 @@ class LawPublication(models.Model):
             )
         ]
 
-    title = models.CharField(max_length=2048, help_text="Title of the law publication")
+    title = models.CharField(max_length=16384, help_text="Title of the law publication")
     authors = models.TextField(
         null=True, blank=True, help_text="Authors of the law publication"
     )
@@ -678,13 +678,13 @@ class LawPublication(models.Model):
         null=True, blank=True, help_text="Summary of the law publication"
     )
     url = models.URLField(
-        max_length=1024,
+        max_length=2048,
         null=True,
         blank=True,
         help_text="URL of the law publication",
     )
     isbn = models.CharField(
-        max_length=255, null=True, blank=True, help_text="ISBN of the law publication"
+        max_length=1024, null=True, blank=True, help_text="ISBN of the law publication"
     )
     source = models.CharField(
         max_length=255,
@@ -717,7 +717,7 @@ class LawPublicationSkill(models.Model):
 
 
 class KeyValue(models.Model):
-    key = models.CharField(max_length=255, unique=True)
+    key = models.CharField(max_length=512, unique=True)
     value = models.TextField()
 
     def __str__(self):

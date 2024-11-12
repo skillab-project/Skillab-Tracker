@@ -15,26 +15,27 @@ SOURCE = "arxiv"
 def get_arxiv_papers():
     """
     ## Performance notes
-    The dataset is monthly updated and contains 1.7M papers.
-    The script (with empty db) takes roughly 1m for 1000 papers, so 1.7M papers will take 1700m, or 28h in my machine.
-    On a bad machine, this can take up to 4 days.
+    The dataset is monthly updated and contains 2.6M papers.
+    The script (with empty db) takes roughly 1m for 1000 papers, so 2.7M papers will take 2600m, or 43h in my machine.
+    On a bad machine, this can take up to 3 days.
     Using cuda on a Nvidia 3060Ti GPU for skill extraction, the script takes around 1.5m for 10k papers. So, 1.7M papers will take around 4h.
     To use cuda, configure the device parameter in `_helpers.py`.
     """
 
     logger.info("Starting to get arxiv papers")
 
-    try:
-        os.environ["KAGGLE_USERNAME"] = settings.CONFIG["KAGGLE_USERNAME"]
-        os.environ["KAGGLE_KEY"] = settings.CONFIG["KAGGLE_KEY"]
-        import kaggle
-    except KeyError:
-        raise ValueError("Kaggle username and key not found in settings config")
+    # try:
+    #     os.environ["KAGGLE_USERNAME"] = settings.CONFIG["KAGGLE_USERNAME"]
+    #     os.environ["KAGGLE_KEY"] = settings.CONFIG["KAGGLE_KEY"]
+    #     import kaggle
+    # except KeyError:
+    #     raise ValueError("Kaggle username and key not found in settings config")
 
-    DATASET_SIZE = 1_700_000
+    DATASET_SIZE = 2_601_564  # This will keep getting bigger
+
     CHUNK_SIZE = DatabaseDict().get("ARXIV_CHUNK_SIZE", 1000)
 
-    kaggle.api.dataset_download_files("Cornell-University/arxiv", unzip=True)
+    # kaggle.api.dataset_download_files("Cornell-University/arxiv", unzip=True)
 
     papers_chucks = pd.read_json(
         "arxiv-metadata-oai-snapshot.json",
@@ -43,12 +44,13 @@ def get_arxiv_papers():
         chunksize=CHUNK_SIZE,
     )
 
-    existing_article_ids = Article.objects.filter(source=SOURCE).values_list(
-        "source_id", flat=True
+    existing_article_ids = set(
+        Article.objects.filter(source=SOURCE).values_list("source_id", flat=True)
     )
 
     for i, papers in enumerate(papers_chucks):
         papers = papers[~papers["id"].isin(existing_article_ids)]
+        papers = papers.drop_duplicates(subset=["id"])
         papers = papers[["id", "title", "abstract", "update_date", "authors", "doi"]]
 
         papers["source"] = SOURCE
@@ -73,6 +75,8 @@ def get_arxiv_papers():
             )
         ]
 
+        existing_article_ids.update(papers["id"])
+
         papers["skills"] = get_skills_from_dataframe(papers, ["title", "abstract"])
 
         ArticleSkill.objects.bulk_create(
@@ -87,8 +91,6 @@ def get_arxiv_papers():
         )
 
         if i % 10 == 0:
-            logger.info(
-                f"Chuck {i} of ~{DATASET_SIZE/CHUNK_SIZE} done."
-            )
+            logger.info(f"Chuck {i} of ~{DATASET_SIZE/CHUNK_SIZE} done.")
 
     os.remove("arxiv-metadata-oai-snapshot.json")
