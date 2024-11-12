@@ -24,18 +24,18 @@ def get_arxiv_papers():
 
     logger.info("Starting to get arxiv papers")
 
-    # try:
-    #     os.environ["KAGGLE_USERNAME"] = settings.CONFIG["KAGGLE_USERNAME"]
-    #     os.environ["KAGGLE_KEY"] = settings.CONFIG["KAGGLE_KEY"]
-    #     import kaggle
-    # except KeyError:
-    #     raise ValueError("Kaggle username and key not found in settings config")
+    try:
+        os.environ["KAGGLE_USERNAME"] = settings.CONFIG["KAGGLE_USERNAME"]
+        os.environ["KAGGLE_KEY"] = settings.CONFIG["KAGGLE_KEY"]
+        import kaggle
+    except KeyError:
+        raise ValueError("Kaggle username and key not found in settings config")
 
     DATASET_SIZE = 2_601_564  # This will keep getting bigger
 
     CHUNK_SIZE = DatabaseDict().get("ARXIV_CHUNK_SIZE", 1000)
 
-    # kaggle.api.dataset_download_files("Cornell-University/arxiv", unzip=True)
+    kaggle.api.dataset_download_files("Cornell-University/arxiv", unzip=True)
 
     papers_chucks = pd.read_json(
         "arxiv-metadata-oai-snapshot.json",
