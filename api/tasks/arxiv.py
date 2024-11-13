@@ -18,7 +18,7 @@ def get_arxiv_papers():
     The dataset is monthly updated and contains 2.6M papers.
     The script (with empty db) takes roughly 1m for 1000 papers, so 2.7M papers will take 2600m, or 43h in my machine.
     On a bad machine, this can take up to 3 days.
-    Using cuda on a Nvidia 3060Ti GPU for skill extraction, the script takes around 1.5m for 10k papers. So, 1.7M papers will take around 4h.
+    Using cuda on a Nvidia 3060Ti GPU for skill extraction, the script takes around 1.5m for 10k papers. So, 2.7m papers will take around 8h.
     To use cuda, configure the device parameter in `_helpers.py`.
     """
 
