@@ -16,17 +16,22 @@ services:
       DB_PASSWORD: ${DB_PASSWORD}
       POSTGRES_USER: ${DB_USER}
       POSTGRES_PASSWORD: ${DB_PASSWORD}
+      DB_REALONLY_USER: ${DB_REALONLY_USER}
+      DB_READONLY_PASSWORD: ${DB_READONLY_PASSWORD}
       POSTGRES_DB: ${DB_NAME}
       PGDATA: /var/lib/postgresql/data/pgdata
     command: -c config_file=/etc/postgresql.conf
     volumes:
       - ./storage/data:/var/lib/postgresql/data/
       - ./storage/postgresql.conf:/etc/postgresql.conf
+      - ./storage/create_readonly.sh:/docker-entrypoint-initdb.d/create_readonly.sh
       - ./storage/trigram_index.sh:/docker-entrypoint-initdb.d/trigram_index.sh
       - ./storage/restore.sh:/docker-entrypoint-initdb.d/restore.sh
       - ./storage/dump.bin:/dump.bin
     networks:
       - storage_network
+    ports:
+      - "5432:5432"
   skill_extractor:
     build:
       context: ..
