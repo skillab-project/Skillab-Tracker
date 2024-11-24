@@ -155,7 +155,7 @@ def get_profiles():
 
     database_dict = DatabaseDict()
 
-    BATCH_SIZE = database_dict.get("STACK_BATCH_SIZE", 500)
+    BATCH_SIZE = database_dict.get("STACK_BATCH_SIZE", 100)
     BATCHES_PER_CALL = database_dict.get("STACK_BATCHES_PER_CALL", 5)
 
     offset = database_dict.get("STACK_CURRENT_OFFSET", 0)
