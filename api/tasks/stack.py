@@ -172,54 +172,60 @@ def get_profiles():
 
     for _ in range(BATCHES_PER_CALL):
         for site in sites:
-            query = query_base.replace("@offset", str(offset)).replace(
-                "@next", str(BATCH_SIZE)
-            )
+            try:
+                query = query_base.replace("@offset", str(offset)).replace(
+                    "@next", str(BATCH_SIZE)
+                )
 
-            profiles = execute_query(browser, site, query)
+                profiles = execute_query(browser, site, query)
 
-            profiles.rename(
-                columns={
-                    "UserId": "source_id",
-                    "DisplayName": "full_name",
-                    "Location": "location",
-                },
-                inplace=True,
-            )
+                profiles.rename(
+                    columns={
+                        "UserId": "source_id",
+                        "DisplayName": "full_name",
+                        "Location": "location",
+                    },
+                    inplace=True,
+                )
 
-            profiles["source_id"] = profiles["source_id"].astype(str)
-            profiles["content"] = profiles["AboutMe"] + profiles["Tags"]
-            profiles["source"] = f"stack-{site}"
+                profiles["source_id"] = profiles["source_id"].astype(str)
+                profiles["content"] = profiles["AboutMe"] + profiles["Tags"]
+                profiles["source"] = f"stack-{site}"
 
-            profiles.drop(columns=["AboutMe", "Tags"], inplace=True)
-            profiles.dropna(subset=["content"], inplace=True)
+                profiles.drop(columns=["AboutMe", "Tags"], inplace=True)
+                profiles.dropna(subset=["content"], inplace=True)
 
-            inserted_profiles = Profile.objects.bulk_create(
-                [
-                    Profile(**profile)
-                    for profile in profiles.to_dict(orient="records")
-                    if (profile["source"], profile["source_id"])
-                    not in existing_profiles
-                ]
-            )
+                inserted_profiles = Profile.objects.bulk_create(
+                    [
+                        Profile(**profile)
+                        for profile in profiles.to_dict(orient="records")
+                        if (profile["source"], profile["source_id"])
+                        not in existing_profiles
+                    ]
+                )
 
-            skills = get_skills_from_iterable(inserted_profiles, ["content"])
+                skills = get_skills_from_iterable(inserted_profiles, ["content"])
 
-            ProfileSkill.objects.bulk_create(
-                [
-                    ProfileSkill(profile_id=profile.id, skill_id=skill_id)
-                    for i, profile in enumerate(inserted_profiles)
-                    for skill_id in skills[i]
-                ]
-            )
+                ProfileSkill.objects.bulk_create(
+                    [
+                        ProfileSkill(profile_id=profile.id, skill_id=skill_id)
+                        for i, profile in enumerate(inserted_profiles)
+                        for skill_id in skills[i]
+                    ]
+                )
 
-            existing_profiles.update(
-                [(p.source, p.source_id) for p in inserted_profiles]
-            )
+                existing_profiles.update(
+                    [(p.source, p.source_id) for p in inserted_profiles]
+                )
 
-            logger.info(
-                f"Inserted {len(inserted_profiles)} new profiles and their skills from {site}."
-            )
+                logger.info(
+                    f"Inserted {len(inserted_profiles)} new profiles and their skills from {site}."
+                )
+            except Exception as e:
+                logger.error(
+                    f"Exception occurred while fetching profiles from {site} with offset {offset}."
+                )
+                logger.error(e)
 
         offset += BATCH_SIZE
         database_dict["STACK_CURRENT_OFFSET"] = offset

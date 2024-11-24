@@ -149,35 +149,42 @@ def get_eur_lex_data():
     )
 
     while has_next:
-        has_next, results = query_eur_lex(page=page, from_date=last_time_called)
+        try:
+            has_next, results = query_eur_lex(page=page, from_date=last_time_called)
 
-        batch.extend(
-            [
-                LawPolicy(**law)
-                for law in results
-                if law["source_id"] not in existing_ids
-            ]
-        )
-
-        if not has_next or len(batch) >= BATCH_SIZE:
-            skills = get_skills_from_iterable(batch, ["title", "summary"])
-
-            inserted_policy_ids = [p.id for p in LawPolicy.objects.bulk_create(batch)]
-            LawPolicySkill.objects.bulk_create(
+            batch.extend(
                 [
-                    LawPolicySkill(law_policy_id=policy_id, skill_id=skill_id)
-                    for i, policy_id in enumerate(inserted_policy_ids)
-                    for skill_id in skills[i]
+                    LawPolicy(**law)
+                    for law in results
+                    if law["source_id"] not in existing_ids
                 ]
             )
 
-            logger.info(
-                f"Inserted a batch of new publications containing {len(batch)} results."
+            if not has_next or len(batch) >= BATCH_SIZE:
+                skills = get_skills_from_iterable(batch, ["title", "summary"])
+
+                inserted_policy_ids = [
+                    p.id for p in LawPolicy.objects.bulk_create(batch)
+                ]
+                LawPolicySkill.objects.bulk_create(
+                    [
+                        LawPolicySkill(law_policy_id=policy_id, skill_id=skill_id)
+                        for i, policy_id in enumerate(inserted_policy_ids)
+                        for skill_id in skills[i]
+                    ]
+                )
+
+                logger.info(
+                    f"Inserted batch {page} of new publications containing {len(batch)} results."
+                )
+
+                existing_ids.extend([law.source_id for law in batch])
+                batch = []
+
+            page += 1
+        except Exception as e:
+            logger.error(
+                f"Error while getting EUR-LEX data: {e}. Continuing with next batch."
             )
-
-            existing_ids.extend([law.source_id for law in batch])
-            batch = []
-
-        page += 1
 
     database_dict["EUR_LEX_LAST_TIME"] = date.today().strftime("%d/%m/%Y")

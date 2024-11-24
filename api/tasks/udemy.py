@@ -181,18 +181,23 @@ def get_almost_all_courses():
 
         page = 2  # first page already fetched
         while has_next:
-            has_next, courses = _get_courses(udemy, subcategory=subcategory, page=page)
-            insert_into_batch(batch, courses, existing_courses_ids)
-            page += 1
-
-            if len(batch) >= BATCH_SIZE or (
-                not has_next and subcategory == udemy.subcategories[-1]
-            ):
-                inserted_courses = _insert_courses(batch)
-                _insert_skills(inserted_courses)
-
-                logger.info(
-                    f"Succesfully inserted {len(inserted_courses)} new courses and their skills."
+            try:
+                has_next, courses = _get_courses(
+                    udemy, subcategory=subcategory, page=page
                 )
+                insert_into_batch(batch, courses, existing_courses_ids)
+                page += 1
 
-                batch = []
+                if len(batch) >= BATCH_SIZE or (
+                    not has_next and subcategory == udemy.subcategories[-1]
+                ):
+                    inserted_courses = _insert_courses(batch)
+                    _insert_skills(inserted_courses)
+
+                    logger.info(
+                        f"Succesfully inserted {len(inserted_courses)} new courses and their skills."
+                    )
+
+                    batch = []
+            except Exception as e:
+                logger.error(f"Error fetching courses from Udemy on page {page}: {e}")

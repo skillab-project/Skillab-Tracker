@@ -49,48 +49,53 @@ def get_arxiv_papers():
     )
 
     for i, papers in enumerate(papers_chucks):
-        papers = papers[~papers["id"].isin(existing_article_ids)]
-        papers = papers.drop_duplicates(subset=["id"])
-        papers = papers[["id", "title", "abstract", "update_date", "authors", "doi"]]
+        try:
+            papers = papers[~papers["id"].isin(existing_article_ids)]
+            papers = papers.drop_duplicates(subset=["id"])
+            papers = papers[
+                ["id", "title", "abstract", "update_date", "authors", "doi"]
+            ]
 
-        papers["source"] = SOURCE
-        papers["url"] = "https://arxiv.org/abs/" + papers["id"]
+            papers["source"] = SOURCE
+            papers["url"] = "https://arxiv.org/abs/" + papers["id"]
 
-        papers["db_id"] = [
-            article.id
-            for article in Article.objects.bulk_create(
+            papers["db_id"] = [
+                article.id
+                for article in Article.objects.bulk_create(
+                    [
+                        Article(
+                            title=row["title"],
+                            summary=row["abstract"],
+                            publication_date=row["update_date"],
+                            authors=row["authors"],
+                            doi=row["doi"],
+                            url=row["url"],
+                            source=SOURCE,
+                            source_id=row["id"],
+                        )
+                        for _, row in papers.iterrows()
+                    ]
+                )
+            ]
+
+            existing_article_ids.update(papers["id"])
+
+            papers["skills"] = get_skills_from_dataframe(papers, ["title", "abstract"])
+
+            ArticleSkill.objects.bulk_create(
                 [
-                    Article(
-                        title=row["title"],
-                        summary=row["abstract"],
-                        publication_date=row["update_date"],
-                        authors=row["authors"],
-                        doi=row["doi"],
-                        url=row["url"],
-                        source=SOURCE,
-                        source_id=row["id"],
+                    ArticleSkill(
+                        skill_id=skill,
+                        article_id=row["db_id"],
                     )
                     for _, row in papers.iterrows()
+                    for skill in row["skills"]
                 ]
             )
-        ]
 
-        existing_article_ids.update(papers["id"])
-
-        papers["skills"] = get_skills_from_dataframe(papers, ["title", "abstract"])
-
-        ArticleSkill.objects.bulk_create(
-            [
-                ArticleSkill(
-                    skill_id=skill,
-                    article_id=row["db_id"],
-                )
-                for _, row in papers.iterrows()
-                for skill in row["skills"]
-            ]
-        )
-
-        if i % 10 == 0:
-            logger.info(f"Chuck {i} of ~{DATASET_SIZE/CHUNK_SIZE} done.")
+            if i % 10 == 0:
+                logger.info(f"Chuck {i} of ~{DATASET_SIZE/CHUNK_SIZE} done.")
+        except Exception as e:
+            logger.error(f"Error on chuck {i}: {e}. Skipping to next chuck.")
 
     os.remove("arxiv-metadata-oai-snapshot.json")
