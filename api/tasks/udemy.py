@@ -200,4 +200,7 @@ def get_almost_all_courses():
 
                     batch = []
             except Exception as e:
-                logger.error(f"Error fetching courses from Udemy on page {page}: {e}")
+                logger.error(
+                    f"Error fetching courses from Udemy on page {page}: {e}",
+                    exc_info=True,
+                )

@@ -96,6 +96,8 @@ def get_arxiv_papers():
             if i % 10 == 0:
                 logger.info(f"Chuck {i} of ~{DATASET_SIZE/CHUNK_SIZE} done.")
         except Exception as e:
-            logger.error(f"Error on chuck {i}: {e}. Skipping to next chuck.")
+            logger.error(
+                f"Error on chuck {i}: {e}. Skipping to next chuck.", exc_info=True
+            )
 
     os.remove("arxiv-metadata-oai-snapshot.json")

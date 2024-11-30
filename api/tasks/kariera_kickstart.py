@@ -86,4 +86,6 @@ def insert_jobs():
             if i % 10 == 0:
                 logger.info(f"Inserted batch {i} from {190_000//BATCH_SIZE}")
         except Exception as e:
-            logger.error(f"Error inserting batch {i}: {e}. Skipping batch.")
+            logger.error(
+                f"Error inserting batch {i}: {e}. Skipping batch.", exc_info=True
+            )

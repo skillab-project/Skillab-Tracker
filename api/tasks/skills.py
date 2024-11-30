@@ -1,3 +1,4 @@
+from collections import defaultdict
 from typing import Dict, List
 
 import pandas as pd
@@ -24,12 +25,28 @@ def _find_ancestors(
     """
 
     def dfs(node: str, path: List[str]):
+        # path = child, parent, grandparent, ..., root
         path.append(node)
 
+        # -- We reached the root of the tree --
         if node not in parents:
-            if len(path) > 1:
-                root = parents_to_pillar[path[-1]]
-                ancestors[root] = ancestors.get(root, []) + [path[1:]]
+            # Roots don't have ancestors
+            if len(path) < 2:
+                return
+
+            # If a skill is on level deeper than 4, we transfer it to 4th level
+            # Just get the last 3 elements of the path (top in the hierarchy)
+            # Don't include the child node (:1 part), to avoid duplicates, just the top 3 ancestor levels (-3: part)
+            rest_path = path[1:][-3:]
+
+            # Place the path in the correct pillar, only if it's not there already (different paths could have common top 3 levels)
+            root = parents_to_pillar[rest_path[-1]]
+            existing_paths = ancestors.get(root, [])
+
+            if rest_path not in existing_paths:
+                ancestors[root] = existing_paths + [rest_path]
+
+        # -- We reached a normal node --
         else:
             for parent in parents[node]:
                 dfs(parent, path)
@@ -53,7 +70,8 @@ def _levels_from_ancestors(
         List[int]: A list of levels of the skill based on the wanted pillar
     """
 
-    return [len(path) for path in ancestors]
+    # + 1 because we want to include the skill itself while not in the path
+    return [len(path) + 1 for path in ancestors]
 
 
 def insert_skills():
@@ -94,12 +112,20 @@ def insert_skills():
 
     # parents of a skill
     parents = relationships.groupby("conceptUri")["broaderUri"].apply(list).to_dict()
-    children = relationships.groupby("broaderUri")["conceptUri"].apply(list).to_dict()
 
-    # Ancestors
-    ancestors = skills["conceptUri"].map(
+    # Ancestors (Dicts - per pillar of lists of lists that go like [parent, grandparent, root]
+    ancestors: pd.Series[Dict[str, List[str]]] = skills["conceptUri"].map(
         lambda x: _find_ancestors(x, parents, parents_to_pillar)
     )
+
+    # Find children from Ancestors
+    children = defaultdict(set)
+    for i, id in enumerate(skills["conceptUri"]):
+        for pillar_paths in ancestors.iloc[i].values():
+            for path in pillar_paths:
+                children[path[0]].add(id)
+
+    skills["children"] = skills["conceptUri"].map(lambda x: list(children[x]))
 
     # Ancestors per pillar
     skills["knowledge_ancestors"] = ancestors.map(lambda x: x.get("K", []))
@@ -116,7 +142,6 @@ def insert_skills():
     skills["traversal_levels"] = skills["traversal_ancestors"].map(
         _levels_from_ancestors
     )
-    skills["children"] = skills["conceptUri"].map(lambda x: children.get(x, []))
 
     skills = [
         EscoSkill(

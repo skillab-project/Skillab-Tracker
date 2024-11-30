@@ -24,6 +24,21 @@ def get_occupations(request, filters: IscoOccupationFilter = Form(...)):
     return filters.filter(IscoOccupation.objects.all())
 
 
+# ---------------------- Utility ----------------------
+@router.post("utility/back-propagation", tags=["Utility"], response=List[str])
+def back_propagation(request, filters: BackPropagationFilter = Form(...)):
+    skills = filters.filter(EscoSkill.objects.all())
+    backpropagation_set = set(skills.values_list("id", flat=True))
+
+    for skill in skills:
+        backpropagation_set.update(*skill.knowledge_ancestors)
+        backpropagation_set.update(*skill.language_ancestors)
+        backpropagation_set.update(*skill.skill_ancestors)
+        backpropagation_set.update(*skill.traversal_ancestors)
+
+    return list(backpropagation_set)
+
+
 # ---------------------- Projects ----------------------
 @router.post("projects", tags=["Project"], response=List[ProjectSchema])
 @paginate
@@ -33,7 +48,7 @@ def get_projects(request, filters: ProjectFilter = Form(...)):
     )
 
 
-@router.get("project/sources", tags=["Project"], response=List[str])
+@router.get("projects/sources", tags=["Project"], response=List[str])
 def get_project_sources(request):
     return Project.objects.values_list("source", flat=True).distinct()
 
@@ -47,7 +62,7 @@ def get_organizations(request, filters: OrganizationFilter = Form(...)):
     )
 
 
-@router.get("organization/sources", tags=["Organization"], response=List[str])
+@router.get("organizations/sources", tags=["Organization"], response=List[str])
 def get_organization_sources(request):
     return Organization.objects.values_list("source", flat=True).distinct()
 
@@ -59,7 +74,7 @@ def get_articles(request, filters: ArticleFilter = Form(...)):
     return filters.filter(Article.objects.all()).prefetch_related("skills")
 
 
-@router.get("article/sources", tags=["Article"], response=List[str])
+@router.get("articles/sources", tags=["Article"], response=List[str])
 def get_article_sources(request):
     return Article.objects.values_list("source", flat=True).distinct()
 
@@ -71,7 +86,7 @@ def get_courses(request, filters: CourseFilter = Form(...)):
     return filters.filter(Course.objects.all()).prefetch_related("skills")
 
 
-@router.get("course/sources", tags=["Course"], response=List[str])
+@router.get("courses/sources", tags=["Course"], response=List[str])
 def get_course_sources(request):
     return Course.objects.values_list("source", flat=True).distinct()
 
@@ -83,7 +98,7 @@ def get_jobs(request, filters: JobFilter = Form(...)):
     return filters.filter(Job.objects.all()).prefetch_related("skills", "occupations")
 
 
-@router.get("job/sources", tags=["Job"], response=List[str])
+@router.get("jobs/sources", tags=["Job"], response=List[str])
 def get_job_sources(request):
     return Job.objects.values_list("source", flat=True).distinct()
 
@@ -95,7 +110,7 @@ def get_profiles(request, filters: ProfileFilter = Form(...)):
     return filters.filter(Profile.objects.all()).prefetch_related("skills")
 
 
-@router.get("profile/sources", tags=["Profile"], response=List[str])
+@router.get("profiles/sources", tags=["Profile"], response=List[str])
 def get_profile_sources(request):
     return Profile.objects.values_list("source", flat=True).distinct()
 
@@ -107,7 +122,7 @@ def get_law_policies(request, filters: LawPolicyFilter = Form(...)):
     return filters.filter(LawPolicy.objects.all()).prefetch_related("skills")
 
 
-@router.get("law-policy/sources", tags=["LawPolicy"], response=List[str])
+@router.get("law-policies/sources", tags=["LawPolicy"], response=List[str])
 def get_law_policy_sources(request):
     return LawPolicy.objects.values_list("source", flat=True).distinct()
 
@@ -121,6 +136,6 @@ def get_law_publications(request, filters: LawPublicationFilter = Form(...)):
     return filters.filter(LawPublication.objects.all()).prefetch_related("skills")
 
 
-@router.get("law-publication/sources", tags=["LawPublication"], response=List[str])
+@router.get("law-publications/sources", tags=["LawPublication"], response=List[str])
 def get_law_publication_sources(request):
     return LawPublication.objects.values_list("source", flat=True).distinct()

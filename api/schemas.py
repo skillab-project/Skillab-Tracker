@@ -122,6 +122,18 @@ class EscoSkillFilter(FilterSchema):
         return q
 
 
+class BackPropagationFilter(FilterSchema):
+    ids: List[str] = Field(
+        None,
+        q="id__in",
+        description="A list of skill IDs to back propagate from",
+        example=[
+            "http://data.europa.eu/esco/skill/ccd0a1d9-afda-43d9-b901-96344886e14d",
+            "http://data.europa.eu/esco/skill/19a8293b-8e95-4de3-983f-77484079c389",
+        ],
+    )
+
+
 # ---------------------- Occupations ----------------------
 class IscoOccupationSchema(ModelSchema):
     class Meta:
@@ -511,6 +523,7 @@ class JobSchema(ModelSchema):
     def resolve_occupations(obj):
         return obj.occupations.values_list("occupation_id", flat=True)
 
+
 class JobFilter(FilterSchema):
     ids: List[int] = Field(
         None,
@@ -568,6 +581,8 @@ class JobFilter(FilterSchema):
                 Q(title__icontains=value)
                 | Q(description__icontains=value)
                 | Q(location__icontains=value)
+                | Q(type__icontains=value)
+                | Q(experience_level__icontains=value)
             )
         return q
 

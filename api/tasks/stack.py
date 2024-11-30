@@ -225,7 +225,7 @@ def get_profiles():
                 logger.error(
                     f"Exception occurred while fetching profiles from {site} with offset {offset}."
                 )
-                logger.error(e)
+                logger.error(e, exc_info=True)
 
         offset += BATCH_SIZE
         database_dict["STACK_CURRENT_OFFSET"] = offset
