@@ -37,6 +37,11 @@ services:
       context: ..
       dockerfile: deployment/skill_extractor/Dockerfile
     container_name: skill_extractor
+    # https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html required for GPU
+    # runtime and environment can be removed if GPU is not available
+    runtime: nvidia
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
     restart: always
     networks:
       - skill_extractor_network

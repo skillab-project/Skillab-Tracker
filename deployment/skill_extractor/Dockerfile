@@ -1,6 +1,5 @@
 FROM python:3.10
 
-
 # Install system dependencies and tools needed for building Python packages
 RUN apt-get update && apt-get install -y \
     build-essential \
@@ -26,4 +25,4 @@ RUN pip install esco-skill-extractor
 # Create embeddings so they're stored in the image
 RUN python -c "from esco_skill_extractor import SkillExtractor; SkillExtractor()"
 
-CMD python -m esco_skill_extractor --host 0.0.0.0 --port 5000
+CMD python -m esco_skill_extractor --host 0.0.0.0 --port 5000 --skill_threshold 0.6
