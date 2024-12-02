@@ -30,21 +30,19 @@ def _find_ancestors(
 
         # -- We reached the root of the tree --
         if node not in parents:
-            # Roots don't have ancestors
-            if len(path) < 2:
-                return
+            # NOTE: We start counting from 0, so the root is at level 0
+            # For traversal skills, we "cut" the tree at level 3 (0, 1, 2, 3 layers)
+            # For other skills, we "cut" the tree at level 4 (0, 1, 2, 3, 4 layers)
+            # By cut, we mean, if we cut on level i, we only keep the path from level i-1 root root, and glue all leafs to level i
 
-            # If a skill is on level deeper than 4, we transfer it to 4th level
-            # Just get the last 3 elements of the path (top in the hierarchy)
-            # Don't include the child node (:1 part), to avoid duplicates, just the top 3 ancestor levels (-3: part)
-            rest_path = path[1:][-3:]
+            root = parents_to_pillar[path[-1]]
+            top_path = path[-3:] if root == "T" else path[-4:]
 
-            # Place the path in the correct pillar, only if it's not there already (different paths could have common top 3 levels)
-            root = parents_to_pillar[rest_path[-1]]
-            existing_paths = ancestors.get(root, [])
+            # Include child in path
+            path = top_path if path[0] in top_path else ([path[0]] + top_path)
 
-            if rest_path not in existing_paths:
-                ancestors[root] = existing_paths + [rest_path]
+            # Copy of path is required, because later this path will be popped
+            ancestors[root] = ancestors.get(root, []) + [path.copy()]
 
         # -- We reached a normal node --
         else:
@@ -70,8 +68,7 @@ def _levels_from_ancestors(
         List[int]: A list of levels of the skill based on the wanted pillar
     """
 
-    # + 1 because we want to include the skill itself while not in the path
-    return [len(path) + 1 for path in ancestors]
+    return [len(path) -1 for path in ancestors]
 
 
 def insert_skills():
@@ -120,10 +117,12 @@ def insert_skills():
 
     # Find children from Ancestors
     children = defaultdict(set)
-    for i, id in enumerate(skills["conceptUri"]):
-        for pillar_paths in ancestors.iloc[i].values():
+    for skill_ancestors in ancestors:
+        for pillar_paths in skill_ancestors.values():
             for path in pillar_paths:
-                children[path[0]].add(id)
+                # If the path is not just the root
+                if len(path) > 1:
+                    children[path[1]].add(path[0])
 
     skills["children"] = skills["conceptUri"].map(lambda x: list(children[x]))
 
@@ -162,4 +161,23 @@ def insert_skills():
         for _, row in skills.iterrows()
     ]
 
-    EscoSkill.objects.bulk_create(skills)
+    # Bulk insert the skills or update them if they already exist
+    EscoSkill.objects.bulk_create(
+        skills,
+        update_conflicts=True,
+        update_fields=[
+            "label",
+            "alternative_labels",
+            "description",
+            "knowledge_ancestors",
+            "language_ancestors",
+            "skill_ancestors",
+            "traversal_ancestors",
+            "knowledge_levels",
+            "language_levels",
+            "skill_levels",
+            "traversal_levels",
+            "children",
+        ],
+        unique_fields=["id"],
+    )

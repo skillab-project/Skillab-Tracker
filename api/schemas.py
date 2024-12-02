@@ -541,6 +541,13 @@ class JobFilter(FilterSchema):
         ],
     )
 
+    occupation_ids: List[str] = Field(
+        None,
+        q="occupations__occupation_id__in",
+        description="Only jobs that have these occupations will be returned",
+        example=[],
+    )
+
     organization_ids: List[int] = Field(
         None,
         q="organization_id__in",

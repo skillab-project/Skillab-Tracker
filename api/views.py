@@ -28,13 +28,13 @@ def get_occupations(request, filters: IscoOccupationFilter = Form(...)):
 @router.post("utility/back-propagation", tags=["Utility"], response=List[str])
 def back_propagation(request, filters: BackPropagationFilter = Form(...)):
     skills = filters.filter(EscoSkill.objects.all())
-    backpropagation_set = set(skills.values_list("id", flat=True))
+    backpropagation_set = set()
 
     for skill in skills:
-        backpropagation_set.update(*skill.knowledge_ancestors)
-        backpropagation_set.update(*skill.language_ancestors)
-        backpropagation_set.update(*skill.skill_ancestors)
-        backpropagation_set.update(*skill.traversal_ancestors)
+        backpropagation_set.update(s for p in skill.knowledge_ancestors for s in p)
+        backpropagation_set.update(s for p in skill.language_ancestors for s in p)
+        backpropagation_set.update(s for p in skill.skill_ancestors for s in p)
+        backpropagation_set.update(s for p in skill.traversal_ancestors for s in p)
 
     return list(backpropagation_set)
 
