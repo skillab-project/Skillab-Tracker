@@ -1,5 +1,6 @@
 from typing import Tuple, List, Dict, Union
 import logging
+import time
 import json
 import re
 
@@ -204,3 +205,6 @@ def get_almost_all_courses():
                     f"Error fetching courses from Udemy on page {page}: {e}",
                     exc_info=True,
                 )
+                batch = []
+                # Wait 5 minutes before retrying in case of network error
+                time.sleep(60 * 5)

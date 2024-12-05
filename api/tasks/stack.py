@@ -2,6 +2,7 @@ from typing import Callable
 from io import StringIO
 import logging
 import atexit
+import time
 import json
 
 from selenium import webdriver
@@ -226,6 +227,8 @@ def get_profiles():
                     f"Exception occurred while fetching profiles from {site} with offset {offset}."
                 )
                 logger.error(e, exc_info=True)
+                # Wait 5 minutes before retrying in case of network error
+                time.sleep(60 * 5)
 
         offset += BATCH_SIZE
         database_dict["STACK_CURRENT_OFFSET"] = offset

@@ -1,6 +1,7 @@
 from typing import Tuple, List, Dict, Union
 from datetime import date
 import logging
+import time
 
 from django.conf import settings
 import bs4 as bs
@@ -151,7 +152,6 @@ def get_eur_lex_data():
     while has_next:
         try:
             has_next, results = query_eur_lex(page=page, from_date=last_time_called)
-
             batch.extend(
                 [
                     LawPolicy(**law)
@@ -159,6 +159,8 @@ def get_eur_lex_data():
                     if law["source_id"] not in existing_ids
                 ]
             )
+
+            page += 1
 
             if not has_next or len(batch) >= BATCH_SIZE:
                 skills = get_skills_from_iterable(batch, ["title", "summary"])
@@ -181,10 +183,13 @@ def get_eur_lex_data():
                 existing_ids.extend([law.source_id for law in batch])
                 batch = []
 
-            page += 1
         except Exception as e:
             logger.error(
                 f"Error while getting EUR-LEX data: {e}. Continuing with next batch."
             )
+            # Reset the batch incase it was the cause of the error
+            batch = []
+            # Wait 5 minutes before retrying in case of network error
+            time.sleep(5 * 60)
 
     database_dict["EUR_LEX_LAST_TIME"] = date.today().strftime("%d/%m/%Y")

@@ -68,7 +68,8 @@ def _levels_from_ancestors(
         List[int]: A list of levels of the skill based on the wanted pillar
     """
 
-    return [len(path) -1 for path in ancestors]
+    # -1 because we count from 0
+    return [len(path) - 1 for path in ancestors]
 
 
 def insert_skills():
