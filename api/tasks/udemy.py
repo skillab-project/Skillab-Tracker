@@ -196,7 +196,7 @@ def get_almost_all_courses():
                     _insert_skills(inserted_courses)
 
                     logger.info(
-                        f"Succesfully inserted {len(inserted_courses)} new courses and their skills."
+                        f"Successfully inserted {len(inserted_courses)} new courses and their skills."
                     )
 
                     batch = []

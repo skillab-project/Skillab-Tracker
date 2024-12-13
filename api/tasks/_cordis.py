@@ -19,25 +19,25 @@ from api.tasks._helpers import (
 
 
 logger = logging.getLogger(__name__)
-BATCH_SIZE = DatabaseDict().get("CORDIS_BATCH_SIZE", 1000)
+BATCH_SIZE = DatabaseDict().get("CORDIS_BATCH_SIZE", 200)
 
 
 FILE_MAPS = {
     "project": {
-        "cordis-fp7": "./cordis-fp7projects-csv/csv/project.csv",
-        "cordis-h2020": "./cordis-h2020projects-csv/csv/project.csv",
+        "cordis-fp7": "./cordis-fp7projects-csv/project.csv",
+        "cordis-h2020": "./cordis-h2020projects-csv/project.csv",
     },
     "url": {
-        "cordis-fp7": "./cordis-fp7projects-csv/csv/webLink.csv",
-        "cordis-h2020": "./cordis-h2020projects-csv/csv/webLink.csv",
+        "cordis-fp7": "./cordis-fp7projects-csv/webLink.csv",
+        "cordis-h2020": "./cordis-h2020projects-csv/webLink.csv",
     },
     "organization": {
-        "cordis-fp7": "./cordis-fp7projects-csv/csv/organization.csv",
-        "cordis-h2020": "./cordis-h2020projects-csv/csv/organization.csv",
+        "cordis-fp7": "./cordis-fp7projects-csv/organization.csv",
+        "cordis-h2020": "./cordis-h2020projects-csv/organization.csv",
     },
     "publication": {
         "cordis-fp7": "./FP7PC_DM_PROJ_PUBLICATIONS.csv",
-        "cordis-h2020": "./cordis-h2020projectPublications-csv/csv\projectPublications.csv",
+        "cordis-h2020": "./cordis-h2020projectPublications-csv/projectPublications.csv",
     },
 }
 
@@ -89,14 +89,26 @@ def insert_cordis_projects(source: str):
     projects = pd.read_csv(
         FILE_MAPS["project"][source],
         sep=";",
-        thousands=",",
         usecols=["id", "title", "startDate", "endDate", "totalCost", "objective"],
-        dtype=defaultdict(lambda: str, {"totalCost": float}),
+        dtype=str,
     )
 
     projects = projects[~projects["id"].isin(existing_projects_source_ids)]
     projects["title"] = projects["title"].fillna("")
     projects["objective"] = projects["objective"].fillna("")
+
+    # Convert the total cost to a numeric value
+    projects["totalCost"] = pd.to_numeric(
+        projects["totalCost"].str.replace(",", "."), errors="coerce"
+    )
+
+    # Some dates are not in date format (e.g YYYY-MM-DD), we will replace them with None
+    projects["startDate"] = pd.to_datetime(
+        projects["startDate"], errors="coerce"
+    ).dt.strftime("%Y-%m-%d")
+    projects["endDate"] = pd.to_datetime(
+        projects["endDate"], errors="coerce"
+    ).dt.strftime("%Y-%m-%d")
 
     # Load their URLs as well
     projects = projects.merge(
@@ -291,7 +303,7 @@ def insert_cordis_publications(source: str):
         publications["publication_date"] = (
             publications["publishedYear"]
             .fillna("")
-            .apply(lambda x: f"{x}-01-01" if x else None)
+            .apply(lambda x: f"{x}-01-01" if len(x) == 4 and x.isdigit() else None)
         )
         publications.drop(columns=["publishedYear"], inplace=True)
 
