@@ -61,7 +61,7 @@ def get_h2020_data():
     """
 
     logger.info("Starting the download and insertion of H2020 resources from CORDIS.")
-    # _download_h2020_resources()
+    _download_h2020_resources()
     insert_cordis_projects(SOURCE)
     insert_cordis_organizations(SOURCE)
     insert_cordis_project_org_relationships(SOURCE)
