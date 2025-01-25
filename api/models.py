@@ -124,6 +124,13 @@ class Project(models.Model):
 
 
 class ProjectSkill(models.Model):
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "skill"], name="unique_project_skill"
+            )
+        ]
+
     project = models.ForeignKey(
         Project,
         on_delete=models.CASCADE,
@@ -225,6 +232,13 @@ class ProjectOrganization(models.Model):
 
 
 class OrganizationSkill(models.Model):
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "skill"], name="unique_organization_skill"
+            )
+        ]
+
     organization = models.ForeignKey(
         Organization,
         on_delete=models.CASCADE,
@@ -323,6 +337,13 @@ class Article(models.Model):
 
 
 class ArticleSkill(models.Model):
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["article", "skill"], name="unique_article_skill"
+            )
+        ]
+
     article = models.ForeignKey(
         Article,
         on_delete=models.CASCADE,
@@ -385,6 +406,13 @@ class Course(models.Model):
 
 
 class CourseSkill(models.Model):
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["course", "skill"], name="unique_course_skill"
+            )
+        ]
+
     course = models.ForeignKey(
         Course,
         on_delete=models.CASCADE,
@@ -471,6 +499,11 @@ class Job(models.Model):
 
 
 class JobSkill(models.Model):
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["job", "skill"], name="unique_job_skill")
+        ]
+
     job = models.ForeignKey(
         Job,
         on_delete=models.CASCADE,
@@ -489,6 +522,13 @@ class JobSkill(models.Model):
 
 
 class JobOccupation(models.Model):
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["job", "occupation"], name="unique_job_occupation"
+            )
+        ]
+
     job = models.ForeignKey(
         Job,
         on_delete=models.CASCADE,
@@ -561,6 +601,13 @@ class Profile(models.Model):
 
 
 class ProfileSkill(models.Model):
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["profile", "skill"], name="unique_profile_skill"
+            )
+        ]
+
     profile = models.ForeignKey(
         Profile,
         on_delete=models.CASCADE,
@@ -635,6 +682,13 @@ class LawPolicy(models.Model):
 
 
 class LawPolicySkill(models.Model):
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["law_policy", "skill"], name="unique_law_policy_skill"
+            )
+        ]
+
     law_policy = models.ForeignKey(
         LawPolicy,
         on_delete=models.CASCADE,
@@ -699,6 +753,13 @@ class LawPublication(models.Model):
 
 
 class LawPublicationSkill(models.Model):
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["law_publication", "skill"], name="unique_law_publication_skill"
+            )
+        ]
+
     law_publication = models.ForeignKey(
         LawPublication,
         on_delete=models.CASCADE,
