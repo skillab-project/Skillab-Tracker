@@ -185,7 +185,8 @@ def get_eur_lex_data():
 
         except Exception as e:
             logger.error(
-                f"Error while getting EUR-LEX data: {e}. Continuing with next batch."
+                f"Error while getting EUR-LEX data: {e}. Continuing with next batch.",
+                exc_info=True,
             )
             # Reset the batch incase it was the cause of the error
             batch = []
