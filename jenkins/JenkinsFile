@@ -20,7 +20,7 @@ pipeline {
         stage("Run_Unit_Tests"){
             steps{
                 echo "***** Running Unit Tests *****"
-                sh 'docker image build -t ${APP_NAME}:test api'
+                sh 'docker image build -t ${APP_NAME}:test dummyapi'
                 sh 'docker container run -e "PYTHONPATH=/tracker-api" -P --name ${APP_NAME}p --rm ${APP_NAME}:test pytest'
                 sh 'docker image rm ${APP_NAME}:test'
             }
