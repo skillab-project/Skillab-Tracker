@@ -5,7 +5,7 @@ pipeline {
         }
     }
     environment {
-        APP_NAME = "api"
+        APP_NAME = "tracker-api"
         MAJOR_RELEASE = 0.1
         DOCKER_TAG = "${MAJOR_RELEASE}.${env.BUILD_NUMBER}"
         DOCKER_REG = "harbor.skillab-project.eu"
@@ -21,7 +21,7 @@ pipeline {
             steps{
                 echo "***** Running Unit Tests *****"
                 sh 'docker image build -t ${APP_NAME}:test api'
-                sh 'docker container run -e "PYTHONPATH=/api" -P --name ${APP_NAME}p --rm ${APP_NAME}:test pytest'
+                sh 'docker container run -e "PYTHONPATH=/tracker-api" -P --name ${APP_NAME}p --rm ${APP_NAME}:test pytest'
                 sh 'docker image rm ${APP_NAME}:test'
             }
         }
