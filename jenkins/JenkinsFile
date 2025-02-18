@@ -21,6 +21,7 @@ pipeline {
             steps{
                 echo "***** Running Unit Tests *****"
                 sh 'cd deployment'
+                sh 'ls'
                 sh 'cp .env.example.prod .env'
                 sh 'docker compose build'
                 // sh 'docker image build -t ${APP_NAME}:test api'
