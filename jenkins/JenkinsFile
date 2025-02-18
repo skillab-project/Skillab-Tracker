@@ -20,7 +20,7 @@ pipeline {
         stage("Run_Unit_Tests"){
             steps{
                 echo "***** Running Unit Tests *****"
-                sh 'cd deployment'
+                dir 'deployment'
                 sh 'ls'
                 sh 'cp .env.example.prod .env'
                 sh 'docker compose build'
