@@ -23,7 +23,9 @@ pipeline {
                 dir('deployment') { 
                         sh 'ls'
                         sh 'cp .env.example.prod .env'
-                        sh 'docker compose build'
+                        timeout(time: 30, unit: 'MINUTES') {
+                            sh 'docker compose build'
+                        }
                     }
                 // sh 'docker image build -t ${APP_NAME}:test api'
                 // sh 'docker container run -e "PYTHONPATH=deployment/api" -P --name ${APP_NAME}p --rm ${APP_NAME}:test api'
@@ -97,7 +99,7 @@ pipeline {
     post{
         failure{
             // slackSend (color: "#FF0000", message: "Job FAILED: '${env.JOB_NAME} [${env.BUILD_NUMBER}]' (${env.BUILD_URL})")
-            sh 'docker image rm ${APP_NAME}:test &> /dev/null || true'
+            sh 'docker image rm deployment_api deployment_queue &> /dev/null || true'
             sh 'DOCKER_TAG=test docker compose down --rmi all'
         }
 
