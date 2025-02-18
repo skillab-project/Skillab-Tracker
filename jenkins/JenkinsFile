@@ -20,10 +20,11 @@ pipeline {
         stage("Run_Unit_Tests"){
             steps{
                 echo "***** Running Unit Tests *****"
-                dir('deployment')
-                sh 'ls'
-                sh 'cp .env.example.prod .env'
-                sh 'docker compose build'
+                dir('deployment') { 
+                        sh 'ls'
+                        sh 'cp .env.example.prod .env'
+                        sh 'docker compose build'
+                    }
                 // sh 'docker image build -t ${APP_NAME}:test api'
                 // sh 'docker container run -e "PYTHONPATH=deployment/api" -P --name ${APP_NAME}p --rm ${APP_NAME}:test api'
                 // sh 'docker image rm ${APP_NAME}:test'
