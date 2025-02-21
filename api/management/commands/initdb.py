@@ -50,6 +50,9 @@ class Command(BaseCommand):
             insert_occupations()
 
         self.create_schedule(
+            "Udacity from Selenium", "api.tasks.udacity.get_courses", Schedule.WEEKLY
+        )
+        self.create_schedule(
             "ArXiv from Kaggle", "api.tasks.arxiv.get_arxiv_papers", Schedule.MONTHLY
         )
         self.create_schedule(
@@ -89,5 +92,5 @@ class Command(BaseCommand):
         database_dict["LINKEDIN_LIMIT"] = 150
         database_dict["LINKEDIN_LISTED_LAST_SECONDS"] = 3600
         database_dict["STACK_BATCH_SIZE"] = BATCH_SIZE
-        database_dict["STACK_BATCHES_PER_CALL"] = 5
+        database_dict["STACK_BATCHES_PER_CALL"] = 3
         database_dict["UDEMY_BATCH_SIZE"] = BATCH_SIZE

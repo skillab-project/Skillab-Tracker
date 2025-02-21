@@ -8,38 +8,38 @@ from stackapi import StackAPI
 from django.conf import settings
 
 from api.tasks._helpers import DatabaseDict, get_skills_from_iterable
-from api.models import DatabaseDict, Profile, ProfileSkill
-
+from api.models import Profile, ProfileSkill
 
 logger = logging.getLogger(__name__)
 
 
-def _insert_profiles(profiles: List[Profile], existing_profiles: Set[Tuple]):
+def _insert_profiles(profiles: List[Profile]):
     """
     This function inserts the profiles and their skills to the database.
 
     Args:
         profiles (List[Profile]): The profiles to insert.
-        existing_profiles (Set[Tuple]): The existing profiles in the database.
     """
 
-    # Insert Profiles
-    inserted_profiles = Profile.objects.bulk_create(profiles)
+    inserted_profiles = Profile.objects.bulk_create(
+        profiles,
+        update_conflicts=True,
+        update_fields=["full_name", "location", "content", "occupation", "url"],
+        unique_fields=["source", "source_id"],
+    )
 
-    # Insert their skills
     skills = get_skills_from_iterable(profiles, ["content"])
     ProfileSkill.objects.bulk_create(
         [
             ProfileSkill(profile_id=profile.id, skill_id=skill_id)
-            for i, profile in enumerate(profiles)
+            for i, profile in enumerate(inserted_profiles)
             for skill_id in skills[i]
-        ]
+        ],
+        ignore_conflicts=True,
     )
 
     logger.info(f"Inserted {len(profiles)} new profiles and their skills.")
-
     profiles.clear()
-    existing_profiles.update([(p.source, p.source_id) for p in inserted_profiles])
 
 
 class StackAPIWrapper(StackAPI):
@@ -48,9 +48,8 @@ class StackAPIWrapper(StackAPI):
     inserts the profiles to the database and exits.
     """
 
-    def __init__(self, profiles, existing_profiles, *args, **kwargs):
+    def __init__(self, profiles, *args, **kwargs):
         self.profiles = profiles
-        self.existing_profiles = existing_profiles
         super().__init__(*args, **kwargs)
 
     def fetch(self, *args, **kwargs):
@@ -61,7 +60,7 @@ class StackAPIWrapper(StackAPI):
                 f"Inserting {len(self.profiles)} new profiles and their skills and exiting due to rate limit."
             )
 
-            _insert_profiles(self.profiles, self.existing_profiles)
+            _insert_profiles(self.profiles)
 
             database_dict = DatabaseDict()
             database_dict["STACK_CURRENT_PAGE"] = (
@@ -112,22 +111,14 @@ def get_profiles():
     BATCH_SIZE = database_dict.get("STACK_BATCH_SIZE", 1000)
     KEY = settings.CONFIG.get("STACK_KEY", None)
 
-    if data["key"] is None:
+    if KEY is None:
         raise ValueError("STACK_KEY must be set in the environment")
-
-    # It's really important to not change the reference of the profiles list or existing_profiles set,
-    # because the wrapper uses it for graceful exit upon rate limit.
-    existing_profiles = set(
-        Profile.objects.filter(source__startswith="STACK-").values_list(
-            "source", "source_id"
-        )
-    )
 
     profiles = []
     pages = list(range(CURRENT_PAGE + 1, CURRENT_PAGE + PAGES_PER_CALL + 1))
 
     sites = [
-        StackAPIWrapper(profiles, existing_profiles, site, max_pages=1, key=KEY)
+        StackAPIWrapper(profiles, site, max_pages=1, key=KEY)
         for site in INTERESTING_STACKS
     ]
 
@@ -139,37 +130,35 @@ def get_profiles():
             continue
 
         for p in res["items"]:
-            if (
-                # Shouldn't be in the database already
-                (f"STACK-{site._name}", p["user_id"]) not in existing_profiles
-                # Must be in EU
-                and "location" in p
-                and re.match(LOCATION_REGEX, p["location"], re.IGNORECASE)
+            # Must be in EU
+            if not "location" in p or not re.match(
+                LOCATION_REGEX, p["location"], re.IGNORECASE
             ):
+                continue
 
-                tags = site.fetch(
-                    "users/{ids}/tags",
-                    ids=[p["user_id"]],
-                    filter=TAG_FILTER,
-                    max_pages=1,
-                )
+            tags = site.fetch(
+                "users/{ids}/tags",
+                ids=[p["user_id"]],
+                filter=TAG_FILTER,
+                max_pages=1,
+            )
 
-                profiles.append(
-                    Profile(
-                        full_name=p["display_name"],
-                        location=p["location"],
-                        content=(
-                            (p["about_me"] if "about_me" in p else "")
-                            + "\n\nTags: "
-                            + ";".join([tag["name"] for tag in tags["items"]])
-                        ),
-                        url=p["link"],
-                        source=f"STACK-{site._name}",
-                        source_id=p["user_id"],
-                    )
+            profiles.append(
+                Profile(
+                    full_name=p["display_name"],
+                    location=p["location"],
+                    content=(
+                        (p["about_me"] if "about_me" in p else "")
+                        + "\n\nTags: "
+                        + ";".join([tag["name"] for tag in tags["items"]])
+                    ),
+                    url=p["link"],
+                    source=f"STACK-{site._name}",
+                    source_id=p["user_id"],
                 )
+            )
 
         if len(profiles) >= BATCH_SIZE or (page == pages[-1] and site == sites[-1]):
-            _insert_profiles(profiles, existing_profiles)
+            _insert_profiles(profiles)
 
     database_dict["STACK_CURRENT_PAGE"] = CURRENT_PAGE + PAGES_PER_CALL

@@ -359,6 +359,7 @@ class ProjectFilter(FilterSchema):
     )
     sources: List[str] = Field(
         None,
+        q="source__in",
         description="Only projects from these sources will be returned",
         example=["cordis-fp7"],
     )

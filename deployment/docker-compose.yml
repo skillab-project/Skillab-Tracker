@@ -52,6 +52,8 @@ services:
     restart: always
     networks:
       - selenium_network
+    environment:
+      - SE_NODE_SESSION_TIMEOUT=86400
   api:
     build:
       context: ..

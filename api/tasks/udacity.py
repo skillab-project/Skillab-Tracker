@@ -269,7 +269,7 @@ def get_courses():
                             last_updated=last_updated_at,
                             url=project_url,
                             source=SOURCE,
-                            source_id=f"{project_url}_{title.lower().strip().replace(" ", "_")}",
+                            source_id=f"{project_url}_{title.lower().strip().replace(' ', '_')}",
                         )
                     )
 
