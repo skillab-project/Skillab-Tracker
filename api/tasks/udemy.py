@@ -95,7 +95,7 @@ def _insert_courses(courses: List[Dict]) -> List[Course]:
             Course(
                 title=c["title"],
                 description=re.sub(r"<.*?>", " ", c["description"]),
-                creation_date=find(r"\d{4}-\d{2}-\d{2}", c["created"]),
+                last_updated=find(r"\d{4}-\d{2}-\d{2}", c["created"]),
                 # Convert rating to 10 scale
                 rating=c["avg_rating"] * 2 if c["avg_rating"] is not None else None,
                 price=zero_float(find(r"\d+\.\d+", c["price"])),

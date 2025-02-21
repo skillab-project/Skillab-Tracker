@@ -29,8 +29,7 @@ class Browser(webdriver.Remote):
 
     def captcha_check(self):
         if "captcha" in self.current_url:
-            # raise Exception("Captcha detected")
-            pass
+            raise Exception("Captcha detected")
 
     def wait_until_page_url_startswith(self, text: str):
         def check_driver(driver):
@@ -89,7 +88,7 @@ def login() -> Browser:
     return browser
 
 
-def execute_query(browser: Browser, site: str, query: str):
+def execute_query(browser: Browser, site: str, query: str) -> pd.DataFrame:
     CREATE_QUERY_URL = f"https://data.stackexchange.com/{site}/query/new"
 
     browser.get(CREATE_QUERY_URL)

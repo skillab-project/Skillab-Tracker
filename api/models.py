@@ -381,12 +381,14 @@ class Course(models.Model):
     description = models.TextField(
         null=True, blank=True, help_text="Description of the course"
     )
-    creation_date = models.DateField(
+    last_updated = models.DateField(
         null=True, blank=True, help_text="Creation date of the course"
     )
     rating = models.FloatField(
         validators=[MinValueValidator(0), MaxValueValidator(10)],
         help_text="Rating of the course (0-10)",
+        null=True,
+        blank=True
     )
     price = models.FloatField(null=True, blank=True, help_text="Price of the course")
     url = models.URLField(max_length=2048, help_text="URL of the course")
