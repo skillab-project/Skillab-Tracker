@@ -1,7 +1,9 @@
+from typing import Iterator
 import logging
 
 from django.conf import settings
 import pandas as pd
+import re
 
 from api.tasks._helpers import get_skills_from_dataframe, get_occupations_from_dataframe
 from api.management.commands.initdb import BATCH_SIZE
@@ -11,39 +13,84 @@ from api.models import Job, JobSkill, JobOccupation
 logger = logging.getLogger(__name__)
 
 
+COUNTRY_MAP = {
+    "kariera.gr": "Greece",
+    "kariera.fr": "France",
+    "lesjeudis.com": "France",
+    "jobbguru.se": "Sweden",
+    "jobbland.se": "Sweden",
+    "jobs.de": "Germany",
+    "jobmedic.co.uk": "UK",
+}
+
+
 def insert_jobs():
     file = settings.BASE_DIR / "api/tasks/data/kariera_kickstart.csv"
     if not file.exists():
-        print("kariera_kickstart.csv not found")
+        print(f"{file} not found")
         return
 
-    logger.info("Inserting jobs from kariera_kickstart.csv")
+    logger.info(f"Inserting jobs from {file}.")
 
-    reader = pd.read_csv(
+    reader: Iterator[pd.DataFrame] = pd.read_csv(
         file,
         chunksize=BATCH_SIZE,
         usecols=[
-            "title",
-            "description",
+            "listing_id",
+            "job_title",
             "location",
-            "upload_date",
+            "description",
+            "domain",
+            "posted_date",
             "minimum_level",
             "job_type",
-            "source",
-            "source_id",
         ],
+        dtype="str",
     )
 
     for i, df in enumerate(reader):
         try:
-            df["source_id"] = df["source_id"].astype(str)
-            df["upload_date"] = pd.to_datetime(
-                df["upload_date"], format="%Y-%m-%d"
-            ).dt.date
+            df: pd.DataFrame
 
-            # Treat empty values, so they're not inferred as float and mess up skill extraction
-            df["title"] = df["title"].fillna("").astype(str)
-            df["description"] = df["description"].fillna("").astype(str)
+            df.rename(
+                columns={
+                    "listing_id": "source_id",
+                    "job_title": "title",
+                    "domain": "source",
+                    "posted_date": "upload_date",
+                },
+                inplace=True,
+            )
+
+            # Drop jobs without title or description
+            df.dropna(subset=["title", "description"], inplace=True)
+
+            # Regex-like to take only the + domain part from https://
+            df["source"] = df["source"].str.replace("https://", "").str.replace("www.", "")
+
+            # Make column country
+            df["country"] = df["source"].map(COUNTRY_MAP)
+
+            # Drop where country is None
+            df.dropna(subset=["country"], inplace=True)
+
+            # create location location + country
+
+            df["location"] = df["location"] + ", " + df["country"]
+
+            # Drop the 'country' column
+            df.drop(columns=["country"], inplace=True)
+
+            # Make "nan" values None
+            df = df.astype(object).where(pd.notna(df), None)
+
+            # Change to the correct date format
+            df["upload_date"] = pd.to_datetime(df["upload_date"])
+
+            # Filter out the Greek posts
+            unwanted_chars = ["α", "ε", "ο","ι","η" ,"υ"]
+            pattern = "|".join(map(re.escape, unwanted_chars))
+            df = df[~df["description"].str.contains(pattern, na=False, regex=True)]
 
             job_ids = [
                 job.id
@@ -60,7 +107,17 @@ def insert_jobs():
                             source_id=row["source_id"],
                         )
                         for _, row in df.iterrows()
-                    ]
+                    ],
+                    update_conflicts=True,
+                    unique_fields=["source", "source_id"],
+                    update_fields=[
+                        "title",
+                        "description",
+                        "location",
+                        "upload_date",
+                        "experience_level",
+                        "type",
+                    ],
                 )
             ]
 
@@ -72,7 +129,8 @@ def insert_jobs():
                     JobSkill(job_id=job_id, skill_id=skill_id)
                     for i, job_id in enumerate(job_ids)
                     for skill_id in skills[i]
-                ]
+                ],
+                ignore_conflicts=True,
             )
 
             JobOccupation.objects.bulk_create(
@@ -80,11 +138,12 @@ def insert_jobs():
                     JobOccupation(job_id=job_id, occupation_id=occupation_id)
                     for i, job_id in enumerate(job_ids)
                     for occupation_id in occupations[i]
-                ]
+                ],
+                ignore_conflicts=True,
             )
 
             if i % 10 == 0:
-                logger.info(f"Inserted batch {i} from {190_000//BATCH_SIZE}")
+                logger.info(f"Inserted batch {i}.")
         except Exception as e:
             logger.error(
                 f"Error inserting batch {i}: {e}. Skipping batch.", exc_info=True
