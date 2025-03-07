@@ -16,3 +16,5 @@ selenium
 blessed
 pyudemy
 gunicorn
+googletrans
+django-cors-headers

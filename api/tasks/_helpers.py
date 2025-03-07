@@ -1,6 +1,7 @@
-from typing import List, Iterable, Dict, Union
+from typing import List, Iterable, Dict, Union, Tuple, Any, Coroutine
 from io import BytesIO
 import requests
+import asyncio
 import zipfile
 import os
 
@@ -11,8 +12,12 @@ import requests as req
 import pandas as pd
 from PyPDF2 import PdfReader
 from summa.summarizer import summarize
+from googletrans import Translator
 
-from api.models import KeyValue
+from api.models import KeyValue, Job
+
+
+translator = Translator()
 
 
 class DatabaseDict:
@@ -38,6 +43,11 @@ class DatabaseDict:
             self.__setitem__(key, default)
 
         return self.__getitem__(key)
+
+
+def async_to_sync(awaitable: Coroutine) -> Any:
+    loop = asyncio.get_event_loop()
+    return loop.run_until_complete(awaitable)
 
 
 def download_file(url: str) -> str:
@@ -97,7 +107,9 @@ def get_skills_from_dataframe(df: pd.DataFrame, columns: List[str]) -> List[List
 
     texts = list(df[columns].apply(lambda x: " ".join(x), axis=1))
 
-    res = req.post(f"{settings.CONFIG['SKILL_EXTRACTOR_URL']}/extract-skills", json=texts)
+    res = req.post(
+        f"{settings.CONFIG['SKILL_EXTRACTOR_URL']}/extract-skills", json=texts
+    )
     return res.json()
 
 
@@ -257,3 +269,32 @@ def url_to_text(url: Union[str, None], max_words=300) -> str:
     text = " ".join(words)
 
     return summarize(text, words=max_words)
+
+
+def translate_texts(texts: List[str]) -> List[str]:
+    print("translating texts...")
+    res = req.post(
+        f"{settings.CONFIG['TRANSLATOR_URL']}/translate",
+        json={"q": texts, "source": "auto", "target": "en", "format": "text"},
+    )
+    return res.json()["translatedText"]
+
+
+def translate_texts_fast(texts: List[str]) -> List[str]:
+    return [
+        translation.text for translation in async_to_sync(translator.translate(texts))
+    ]
+
+
+def filter_unskilled_jobs(
+    jobs: List[Job], skills: List[List[str]]
+) -> Tuple[List[Job], List[List[str]]]:
+    filtered_jobs: List[Job] = []
+    filtered_skills: List[List[str]] = []
+
+    for i, job_skills in enumerate(skills):
+        if job_skills:
+            filtered_jobs.append(jobs[i])
+            filtered_skills.append(job_skills)
+
+    return filtered_jobs, filtered_skills

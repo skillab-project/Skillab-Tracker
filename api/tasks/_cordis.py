@@ -1,8 +1,8 @@
-from collections import defaultdict
 import logging
 
 import pandas as pd
 
+from api.management.commands.initdb import BATCH_SIZE as GENERAL_BATCH_SIZE
 from api.models import (
     Project,
     Organization,
@@ -10,7 +10,6 @@ from api.models import (
     Article,
     ProjectSkill,
 )
-
 from api.tasks._helpers import (
     get_skills_from_dataframe,
     source_id_to_db_id,
@@ -19,7 +18,7 @@ from api.tasks._helpers import (
 
 
 logger = logging.getLogger(__name__)
-BATCH_SIZE = DatabaseDict().get("CORDIS_BATCH_SIZE", 200)
+BATCH_SIZE = DatabaseDict().get("CORDIS_BATCH_SIZE", GENERAL_BATCH_SIZE)
 
 
 FILE_MAPS = {

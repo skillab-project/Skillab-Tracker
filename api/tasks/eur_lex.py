@@ -7,6 +7,7 @@ from django.conf import settings
 import bs4 as bs
 import requests
 
+from api.management.commands.initdb import BATCH_SIZE as GENERAL_BATCH_SIZE
 from api.models import LawPolicy, LawPolicySkill
 from api.tasks._helpers import DatabaseDict, get_skills_from_iterable, url_to_text
 
@@ -141,7 +142,7 @@ def get_eur_lex_data():
     database_dict = DatabaseDict()
     last_time_called = database_dict.get("EUR_LEX_LAST_TIME", ARBITRARY_OLD)
 
-    BATCH_SIZE = database_dict.get("EUR_LEX_BATCH_SIZE", 100)
+    BATCH_SIZE = database_dict.get("EUR_LEX_BATCH_SIZE", GENERAL_BATCH_SIZE)
     has_next = True
     page = 1
     batch = []

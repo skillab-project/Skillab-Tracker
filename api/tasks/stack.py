@@ -13,6 +13,7 @@ from selenium.webdriver.chrome.options import Options
 from django.conf import settings
 import pandas as pd
 
+from api.management.commands.initdb import BATCH_SIZE as GENERAL_BATCH_SIZE
 from api.models import Profile, ProfileSkill
 from api.tasks._helpers import DatabaseDict, get_skills_from_iterable
 
@@ -155,7 +156,7 @@ def get_profiles():
 
     database_dict = DatabaseDict()
 
-    BATCH_SIZE = database_dict.get("STACK_BATCH_SIZE", 100)
+    BATCH_SIZE = database_dict.get("STACK_BATCH_SIZE", GENERAL_BATCH_SIZE)
     BATCHES_PER_CALL = database_dict.get("STACK_BATCHES_PER_CALL", 3)
 
     offset = database_dict.get("STACK_CURRENT_OFFSET", 0)

@@ -1,4 +1,4 @@
-from typing import List, Tuple, Set
+from typing import List
 import itertools
 import logging
 import json
@@ -7,6 +7,7 @@ import re
 from stackapi import StackAPI
 from django.conf import settings
 
+from api.management.commands.initdb import BATCH_SIZE as GENERAL_BATCH_SIZE
 from api.tasks._helpers import DatabaseDict, get_skills_from_iterable
 from api.models import Profile, ProfileSkill
 
@@ -108,7 +109,7 @@ def get_profiles():
     LOCATION_REGEX = "|".join(data["eu_countries"])
     CURRENT_PAGE = database_dict.get("STACK_CURRENT_PAGE", 1)
     PAGES_PER_CALL = database_dict.get("STACK_PAGES_PER_CALL", 100)
-    BATCH_SIZE = database_dict.get("STACK_BATCH_SIZE", 1000)
+    BATCH_SIZE = database_dict.get("STACK_BATCH_SIZE", GENERAL_BATCH_SIZE)
     KEY = settings.CONFIG.get("STACK_KEY", None)
 
     if KEY is None:

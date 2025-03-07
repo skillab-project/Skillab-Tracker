@@ -20,6 +20,15 @@ Prerequisites:
   # Running selenium
   docker run -d -p 4444:4444 -p 7900:7900 --shm-size="2g" selenium/standalone-chrome:latest
 
+  # Building and running translator (optional)
+  cd deployment/translator
+  docker build -t translator . 
+  docker run -it -p 6000:6000 translator
+
+  # Running translator (without using docker) (optional)
+  pip install libretranslate
+  libretranslate --port 6000
+
   # Running skill extractor
   pip install esco-skill-extractor
   python -m esco_skill_extractor --port 5000
@@ -43,6 +52,7 @@ Prerequisites:
 ```bash
 cd deployment
 cp .env.example.prod .env # configure the .env file
+chmod +x ./web_server/fake-certs.sh && ./web_server/fake-certs.sh  # or use actual certificates
 # Optional: cp your-dump-file deployment/storage/dump.bin
 
 touch tasks.log # logs from tasks will be stored here

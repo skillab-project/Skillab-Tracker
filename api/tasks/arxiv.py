@@ -5,6 +5,7 @@ from django.conf import settings
 import pandas as pd
 
 from api.models import Article, ArticleSkill
+from api.management.commands.initdb import BATCH_SIZE as GENERAL_BATCH_SIZE
 from api.tasks._helpers import DatabaseDict, get_skills_from_dataframe
 
 
@@ -33,7 +34,7 @@ def get_arxiv_papers():
 
     DATASET_SIZE = 2_601_564  # This will keep getting bigger
 
-    CHUNK_SIZE = DatabaseDict().get("ARXIV_CHUNK_SIZE", 1000)
+    CHUNK_SIZE = DatabaseDict().get("ARXIV_CHUNK_SIZE", GENERAL_BATCH_SIZE)
 
     kaggle.api.dataset_download_files("Cornell-University/arxiv", unzip=True)
 

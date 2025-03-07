@@ -9,3 +9,5 @@ deployment/storage/data/
 kariera_kickstart.csv
 arxiv-metadata-oai-snapshot.json
 /**/oja_data/**/*.csv
+Cert.pem
+PrivateKey.pem

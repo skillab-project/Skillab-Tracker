@@ -84,6 +84,12 @@ class Command(BaseCommand):
         self.create_schedule(
             "Udemy using api", "api.tasks.udemy.get_almost_all_courses", Schedule.WEEKLY
         )
+        self.create_schedule(
+            "Kariera using scraper", "api.tasks.kariera.insert_jobs", Schedule.WEEKLY
+        )
+        self.create_schedule(
+            "Jobbland using scraper", "api.tasks.jobbland.insert_jobs", Schedule.WEEKLY
+        )
 
         database_dict["CORDIS_BATCH_SIZE"] = BATCH_SIZE
         database_dict["ARXIV_CHUNK_SIZE"] = BATCH_SIZE

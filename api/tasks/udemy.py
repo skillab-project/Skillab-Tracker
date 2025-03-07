@@ -7,6 +7,7 @@ import re
 from pyudemy import UdemyAffiliate
 from django.conf import settings
 
+from api.management.commands.initdb import BATCH_SIZE as GENERAL_BATCH_SIZE
 from api.tasks._helpers import DatabaseDict, get_skills_from_iterable
 from api.models import Course, CourseSkill
 
@@ -168,7 +169,7 @@ def get_almost_all_courses():
         # Update the existing courses ids
         existing_courses_ids.update(new_courses_ids)
 
-    BATCH_SIZE = DatabaseDict().get("UDEMY_BATCH_SIZE", 1000)
+    BATCH_SIZE = DatabaseDict().get("UDEMY_BATCH_SIZE", GENERAL_BATCH_SIZE)
     udemy = _setup_udemy()
 
     existing_courses_ids = set(

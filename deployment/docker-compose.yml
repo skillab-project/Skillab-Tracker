@@ -1,6 +1,7 @@
 networks:
   storage_network:
   skill_extractor_network:
+  # translator_network:
   selenium_network:
   api_network:
 
@@ -54,6 +55,14 @@ services:
       - selenium_network
     environment:
       - SE_NODE_SESSION_TIMEOUT=86400
+  # translator:
+  #   build:
+  #     context: ..
+  #     dockerfile: deployment/translator/Dockerfile
+  #   container_name: translator
+  #   restart: always
+  #   networks:
+  #     - translator_network                                                                                                                                      
   api:
     build:
       context: ..
@@ -80,10 +89,12 @@ services:
       - skill_extractor_network
       - selenium_network
       - storage_network
+      # - translator_network
     depends_on:
       - skill_extractor
       - selenium
       - storage
+      # - translator
   web_server:
     image: nginx
     restart: always
@@ -92,9 +103,12 @@ services:
       - ../static:/static
       - ../media:/media
       - ./web_server/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./web_server/Cert.pem:/Cert.pem:ro
+      - ./web_server/PrivateKey.pem:/PrivateKey.pem:ro
     depends_on:
       - api
     ports:
       - "80:80"
+      - "443:443"
     networks:
       - api_network

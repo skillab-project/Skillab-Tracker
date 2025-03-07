@@ -11,6 +11,7 @@ SECRET_KEY = CONFIG["SECRET"]
 DEBUG = CONFIG["DEBUG"] == "1"
 
 ALLOWED_HOSTS = ["*"]  # It's after a reverse proxy so it's safe to have it as *
+CORS_ALLOW_ALL_ORIGINS = True
 
 INSTALLED_APPS = [
     "django.contrib.auth",
@@ -21,9 +22,12 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "django_q",
+    "corsheaders"
 ]
 
 MIDDLEWARE = [
+    "corsheaders.middleware.CorsMiddleware",
+    "django.middleware.common.CommonMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
