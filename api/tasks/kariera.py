@@ -76,7 +76,7 @@ def insert_jobs():
             site_url = requests.get(f"{base_url}/en/jobs?page={page}&limit=100")
             soup = BeautifulSoup(site_url.text, "html.parser")
             job_urls = [
-                f"{base_url}{a["href"]}" for a in soup.select(".JobCard_text__2DNt5")
+                f"{base_url}{a['href']}" for a in soup.select(".JobCard_text__2DNt5")
             ]
             jobs: List[Job] = []
 

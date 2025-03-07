@@ -40,7 +40,7 @@ def insert_jobs():
         )
         job_urls_container = soup.select_one(".search-results-box")
         job_urls = [
-            f"{BASE_URL}{a["href"]}"
+            f"{BASE_URL}{a['href']}"
             for a in job_urls_container.select(
                 ".search-results-box .job-card:not(:has(.basic-tag--light-orange))"
             )
