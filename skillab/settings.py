@@ -12,6 +12,7 @@ DEBUG = CONFIG["DEBUG"] == "1"
 
 ALLOWED_HOSTS = ["*"]  # It's after a reverse proxy so it's safe to have it as *
 CORS_ALLOW_ALL_ORIGINS = True
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 INSTALLED_APPS = [
     "django.contrib.auth",
