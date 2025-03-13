@@ -2,7 +2,7 @@ from enum import Enum
 from typing import List, Any
 from datetime import date
 
-from ninja import ModelSchema, FilterSchema
+from ninja import ModelSchema, FilterSchema, Schema
 from ninja.schema import Field
 from django.db.models import Q
 
@@ -34,7 +34,7 @@ def logic_list_foreign_key(field: str, values: List[str] | None, logic: LogicEnu
     # Awesome and hacky solution by: https://stackoverflow.com/a/39595260/11718554
     if logic == LogicEnum.or_:
         return Q(**{f"{field}__in": values})
-    
+
     q = Q()
     for value in values or []:
         q |= ~Q(**{f"{field}": value})
@@ -183,15 +183,11 @@ class EscoSkillFilter(FilterSchema):
 
 
 class BackPropagationFilter(FilterSchema):
-    ids: List[str] = Field(
-        None,
-        q="id__in",
-        description="A list of skill IDs to back propagate from",
-        example=[
-            "http://data.europa.eu/esco/skill/ccd0a1d9-afda-43d9-b901-96344886e14d",
-            "http://data.europa.eu/esco/skill/19a8293b-8e95-4de3-983f-77484079c389",
-        ],
-    )
+    ids: List[str] = Field(None, q="id__in")
+
+
+class PropagationIn(Schema):
+    ids: List[str] = Field()
 
 
 # ---------------------- Occupations ----------------------
@@ -551,11 +547,11 @@ class ArticleFilter(FilterSchema):
 
     def filter_keywords_logic(self, _: LogicEnum) -> Q:
         return Q()
-    
+
     def filter_keywords(self, values: List[str]) -> Q:
         return logic_list(["title", "summary"], values, self.keywords_logic)
-    
-    
+
+
 # ---------------------- Courses ----------------------
 class CourseSchema(ModelSchema):
     class Meta:
@@ -662,7 +658,7 @@ class CourseFilter(FilterSchema):
 
     def filter_keywords_logic(self, _: LogicEnum) -> Q:
         return Q()
-    
+
     def filter_keywords(self, values: List[str]) -> Q:
         return logic_list(["title", "description"], values, self.keywords_logic)
 
@@ -713,7 +709,7 @@ class JobFilter(FilterSchema):
     )
     occupation_ids_logic: LogicEnum = Field(
         LogicEnum.or_,
-        description="The logic to use when filtering by occupations",  
+        description="The logic to use when filtering by occupations",
     )
 
     organization_ids: List[int] = Field(
@@ -762,15 +758,21 @@ class JobFilter(FilterSchema):
 
     def filter_keywords_logic(self, _: LogicEnum) -> Q:
         return Q()
-    
+
     def filter_keywords(self, values: List[str]) -> Q:
-        return logic_list(["title", "description", "location", "type", "experience_level"], values, self.keywords_logic)
-    
+        return logic_list(
+            ["title", "description", "location", "type", "experience_level"],
+            values,
+            self.keywords_logic,
+        )
+
     def filter_occupation_ids_logic(self, _: LogicEnum) -> Q:
         return Q()
-    
+
     def filter_occupation_ids(self, values: List[str]) -> Q:
-        return logic_list_foreign_key("occupations__occupation_id", values, self.occupation_ids_logic)
+        return logic_list_foreign_key(
+            "occupations__occupation_id", values, self.occupation_ids_logic
+        )
 
 
 # ---------------------- Profiles ----------------------
@@ -833,10 +835,13 @@ class ProfileFilter(FilterSchema):
 
     def filter_keywords_logic(self, _: LogicEnum) -> Q:
         return Q()
-    
+
     def filter_keywords(self, values: List[str]) -> Q:
-        return logic_list(["full_name", "location", "content", "occupation"], values, self.keywords_logic)
-    
+        return logic_list(
+            ["full_name", "location", "content", "occupation"],
+            values,
+            self.keywords_logic,
+        )
 
 
 # ---------------------- Law Policies ----------------------
@@ -931,10 +936,9 @@ class LawPolicyFilter(FilterSchema):
 
     def filter_keywords_logic(self, _: LogicEnum) -> Q:
         return Q()
-    
+
     def filter_keywords(self, values: List[str]) -> Q:
         return logic_list(["title", "summary", "authors"], values, self.keywords_logic)
-    
 
 
 # ---------------------- Law Publications ----------------------
@@ -1016,7 +1020,6 @@ class LawPublicationFilter(FilterSchema):
 
     def filter_keywords_logic(self, _: LogicEnum) -> Q:
         return Q()
-    
+
     def filter_keywords(self, values: List[str]) -> Q:
         return logic_list(["title", "authors", "summary"], values, self.keywords_logic)
-    

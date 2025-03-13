@@ -1,10 +1,11 @@
-from typing import List
+from typing import List, Dict, Set
 
 from ninja import Router, Form
 from ninja.pagination import paginate
 
 from api.schemas import *
 from api.models import *
+from api.tasks._helpers import get_descendants
 
 
 router = Router()
@@ -38,19 +39,40 @@ def skill_back_propagation(request, filters: BackPropagationFilter = Form(...)):
 
     return list(backpropagation_set)
 
-# @router.post("utility/occupations-back-propagation", tags=["Utility"], response=List[str])
-# def occupation_back_propagation(request, filters: ...):
-#     pass
+
+@router.post("utility/occupations-back-propagation", tags=["Utility"], response=List[str])
+def occupation_back_propagation(request, filters: BackPropagationFilter = Form(...)):
+    occupations = filters.filter(IscoOccupation.objects.all())
+    backpropagation_set = set()
+
+    for occupation in occupations:
+        backpropagation_set.update(o for p in occupation.ancestors for o in p)
+
+    return list(backpropagation_set)
 
 
-# @router.post("utility/skills-propagation", tags=["Utility"], response=List[str])
-# def skills_propagation(request, filters: ...):
-#     pass
+@router.post("utility/skills-propagation", tags=["Utility"], response=List[str])
+def skills_propagation(request, propagation_in: PropagationIn =  Form(...)):
+    skills = EscoSkill.objects.all().values("id", "children")
+    skill_map: Dict[str, List[str]] = {skill["id"]: skill["children"] for skill in skills}
+    descendant_set: Set[str] = set()
 
-# @router.post("utility/occupations-propagation", tags=["Utility"], response=List[str])
-# def occupations_propagation(request, filters: ...):
-#     pass
+    for skill_id in propagation_in.ids:
+        get_descendants(skill_id, skill_map, descendant_set)
 
+    return list(descendant_set)
+
+
+@router.post("utility/occupations-propagation", tags=["Utility"], response=List[str])
+def occupations_propagation(request, propagation_in: PropagationIn =  Form(...)):
+    occupations = IscoOccupation.objects.all().values("id", "children")
+    occupation_map: Dict[str, List[str]] = {occupation["id"]: occupation["children"] for occupation in occupations}
+    descendant_set: Set[str] = set()
+
+    for occupation_id in propagation_in.ids:
+        get_descendants(occupation_id,occupation_map, descendant_set)
+
+    return list(descendant_set)
 
 # ---------------------- Projects ----------------------
 @router.post("projects", tags=["Project"], response=List[ProjectSchema])
