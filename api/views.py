@@ -80,7 +80,7 @@ def occupations_propagation(request, propagation_in: PropagationIn =  Form(...))
 def get_projects(request, filters: ProjectFilter = Form(...)):
     return filters.filter(Project.objects.all()).prefetch_related(
         "skills", "organizations"
-    )
+    ).distinct()
 
 
 @router.get("projects/sources", tags=["Project"], response=List[str])
@@ -94,7 +94,7 @@ def get_project_sources(request):
 def get_organizations(request, filters: OrganizationFilter = Form(...)):
     return filters.filter(Organization.objects.all()).prefetch_related(
         "skills", "projects"
-    )
+    ).distinct()
 
 
 @router.get("organizations/sources", tags=["Organization"], response=List[str])
@@ -106,7 +106,7 @@ def get_organization_sources(request):
 @router.post("articles", tags=["Article"], response=List[ArticleSchema])
 @paginate
 def get_articles(request, filters: ArticleFilter = Form(...)):
-    return filters.filter(Article.objects.all()).prefetch_related("skills")
+    return filters.filter(Article.objects.all()).prefetch_related("skills").distinct()
 
 
 @router.get("articles/sources", tags=["Article"], response=List[str])
@@ -118,7 +118,7 @@ def get_article_sources(request):
 @router.post("courses", tags=["Course"], response=List[CourseSchema])
 @paginate
 def get_courses(request, filters: CourseFilter = Form(...)):
-    return filters.filter(Course.objects.all()).prefetch_related("skills")
+    return filters.filter(Course.objects.all()).prefetch_related("skills").distinct()
 
 
 @router.get("courses/sources", tags=["Course"], response=List[str])
@@ -130,7 +130,7 @@ def get_course_sources(request):
 @router.post("jobs", tags=["Job"], response=List[JobSchema])
 @paginate
 def get_jobs(request, filters: JobFilter = Form(...)):
-    return filters.filter(Job.objects.all()).prefetch_related("skills", "occupations")
+    return filters.filter(Job.objects.all()).prefetch_related("skills", "occupations").distinct()
 
 
 @router.get("jobs/sources", tags=["Job"], response=List[str])
@@ -142,7 +142,7 @@ def get_job_sources(request):
 @router.post("profiles", tags=["Profile"], response=List[ProfileSchema])
 @paginate
 def get_profiles(request, filters: ProfileFilter = Form(...)):
-    return filters.filter(Profile.objects.all()).prefetch_related("skills")
+    return filters.filter(Profile.objects.all()).prefetch_related("skills").distinct()
 
 
 @router.get("profiles/sources", tags=["Profile"], response=List[str])
@@ -154,7 +154,7 @@ def get_profile_sources(request):
 @router.post("law-policies", tags=["LawPolicy"], response=List[LawPolicySchema])
 @paginate
 def get_law_policies(request, filters: LawPolicyFilter = Form(...)):
-    return filters.filter(LawPolicy.objects.all()).prefetch_related("skills")
+    return filters.filter(LawPolicy.objects.all()).prefetch_related("skills").distinct()
 
 
 @router.get("law-policies/sources", tags=["LawPolicy"], response=List[str])
@@ -168,7 +168,7 @@ def get_law_policy_sources(request):
 )
 @paginate
 def get_law_publications(request, filters: LawPublicationFilter = Form(...)):
-    return filters.filter(LawPublication.objects.all()).prefetch_related("skills")
+    return filters.filter(LawPublication.objects.all()).prefetch_related("skills").distinct()
 
 
 @router.get("law-publications/sources", tags=["LawPublication"], response=List[str])
