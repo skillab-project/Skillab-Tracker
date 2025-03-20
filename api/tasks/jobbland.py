@@ -11,7 +11,7 @@ from api.tasks._helpers import (
     get_skills_from_iterable,
     get_occupations_from_iterable,
     translate_texts_fast,
-    filter_unskilled_jobs,
+    filter_unskilled_jobs_without_orgs,
 )
 
 logger = logging.getLogger(__name__)
@@ -99,7 +99,7 @@ def insert_jobs():
 
         # Extract Skills and Occupations from the jobs of the page
         skills = get_skills_from_iterable(jobs, ["title", "description"])
-        jobs, skills = filter_unskilled_jobs(jobs, skills)
+        jobs, skills = filter_unskilled_jobs_without_orgs(jobs, skills)
         occupations = get_occupations_from_iterable(jobs, ["title", "description"])
 
         # Insert Jobs and their Skills and Occupations from the page

@@ -305,6 +305,21 @@ def filter_unskilled_jobs(
     return filtered_jobs, filtered_organizations, filtered_skills
 
 
+def filter_unskilled_jobs_without_orgs(
+    jobs: List[Job],
+    skills: List[List[str]],
+) -> Tuple[List[Job], List[List[str]]]:
+    filtered_jobs: List[Job] = []
+    filtered_skills: List[List[str]] = []
+
+    for i, job_skills in enumerate(skills):
+        if job_skills:
+            filtered_jobs.append(jobs[i])
+            filtered_skills.append(job_skills)
+
+    return filtered_jobs, filtered_skills
+
+
 def get_descendants(id: str, map: Dict[str, List[str]], visited: Set[str]):
     if id in map:
         for child in map[id]:
