@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
-from typing import List
+from typing import List, Union
+from itertools import batched
 import logging
 import time
 import re
@@ -7,7 +8,7 @@ import re
 from bs4 import BeautifulSoup
 import requests
 
-from api.models import Job, JobOccupation, JobSkill
+from api.models import Job, Organization, JobOccupation, JobSkill, OrganizationSkill
 from api.tasks._helpers import (
     get_skills_from_iterable,
     get_occupations_from_iterable,
@@ -22,7 +23,7 @@ BASE_URLS = [
     "https://kariera.gr",
     "https://kariera.fr",
     "https://jobs.de",
-    "https://lesjeudis.com"
+    "https://lesjeudis.com",
 ]
 
 COUNTRY_MAP = {
@@ -59,17 +60,53 @@ def parse_upload_date(upload_date: str) -> datetime.date:
     return None
 
 
+def get_organization(relative_org_url: str, base_url: str, source: str) -> Organization:
+    url = f"{base_url}{relative_org_url}"
+    soup = BeautifulSoup(requests.get(url).text, "html.parser")
+
+    site = soup.select_one("[data-testid='company-website-visit-link']")
+    desc = BeautifulSoup(
+        soup.select_one("meta[property='og:description']")["content"],
+        "html.parser",
+    )
+
+    site = site.get("href") if site is not None else url
+
+    # jobs.de and lesjeudis.com the desc and name are the same
+    if (
+        desc
+        and desc is not None
+        and desc.get_text() != soup.select_one(".CompanyHeader_name__637E3").get_text()
+    ):
+        desc = desc.get_text()
+    else:
+        desc = ""
+
+    return Organization(
+        name=soup.select_one(".CompanyHeader_name__637E3").get_text(),
+        description=desc,
+        url=site,
+        country=COUNTRY_MAP[base_url],
+        city=None,
+        postcode=None,
+        street=None,
+        source=source,
+        source_id=int(url.split("/")[-1]),
+    )
+
+
 def insert_jobs():
     for base_url in BASE_URLS:
-        logger.info(f"Inserting jobs from {base_url}.")
+        logger.info(f"Inserting jobs and organizations from {base_url}.")
 
         source = base_url.split("//")[-1]
         site_url = requests.get(f"{base_url}/en/jobs?page=0&limit=100")
         soup = BeautifulSoup(site_url.text, "html.parser")
 
-        max_page = int(
-            soup.select_one(".ant-pagination li:nth-last-child(3)").get_text()
-        )
+        # max_page = int(
+        #     soup.select_one(".ant-pagination li:nth-last-child(3)").get_text()
+        # )
+        max_page = 2
 
         # Fetch all jobs of a page
         for page in range(max_page):
@@ -79,29 +116,45 @@ def insert_jobs():
                 f"{base_url}{a['href']}" for a in soup.select(".JobCard_text__2DNt5")
             ]
             jobs: List[Job] = []
+            organizations: List[Union[Organization, None]] = []
 
             for job_url in job_urls:
                 try:
                     soup = BeautifulSoup(requests.get(job_url).text, "html.parser")
 
+                    relative_org_url = soup.select_one(
+                        ".CompanyDetails_name__4ygJZ"
+                    ).get("href")
+
+                    organization = (
+                        get_organization(relative_org_url, base_url, source)
+                        if relative_org_url is not None
+                        else None
+                    )
+                    organizations.append(organization)
+
                     location, upload_date, minimum_level, job_type = (
                         job.text for job in soup.select(".JobDetail_value__1yhn_")[:4]
                     )
 
-                    jobs.append(
-                        Job(
-                            title=soup.select_one(".JobTitle_title__irhyN").get_text(),
-                            description=soup.select_one(
-                                ".JobPost_mainBody__HP1vq"
-                            ).get_text(),
-                            experience_level=minimum_level,
-                            type=job_type,
-                            location=f"{location}, {COUNTRY_MAP[base_url]}",
-                            upload_date=parse_upload_date(upload_date),
-                            source=source,
-                            source_id=int(job_url.split("/")[-1]),
-                        )
+                    job = Job(
+                        title=soup.select_one(".JobTitle_title__irhyN").get_text(),
+                        description=soup.select_one(
+                            ".JobPost_mainBody__HP1vq"
+                        ).get_text(),
+                        experience_level=minimum_level,
+                        type=job_type,
+                        location=f"{location}, {COUNTRY_MAP[base_url]}",
+                        upload_date=parse_upload_date(upload_date),
+                        source=source,
+                        source_id=int(job_url.split("/")[-1]),
                     )
+
+                    # Store the organization_source_id because it will be mapped later
+                    job.organization_source_id = (
+                        organization.source_id if organization is not None else None
+                    )
+                    jobs.append(job)
 
                 except Exception as e:
                     logger.error(
@@ -113,19 +166,87 @@ def insert_jobs():
 
             # Translate texts in batch
             texts = translate_texts_fast(
-                [text for job in jobs for text in [job.title, job.description]]
+                [
+                    text
+                    for i in range(len(jobs))
+                    for text in [
+                        jobs[i].title,
+                        jobs[i].description,
+                        *(
+                            (organizations[i].name, organizations[i].description)
+                            if organizations[i] is not None
+                            else ("", "")
+                        ),
+                    ]
+                ]
             )
 
-            for i, (title, description) in enumerate(
-                list(zip(texts[::2], texts[1::2]))
-            ):
-                jobs[i].title = title
-                jobs[i].description = description
+            for i, (
+                job_title,
+                job_description,
+                organization_title,
+                organization_description,
+            ) in enumerate(batched(texts, 4)):
+                jobs[i].title = job_title
+                jobs[i].description = job_description
+                if organizations[i] is not None:
+                    organizations[i].name = organization_title
+                    organizations[i].description = organization_description
 
-            # Extract Skills and Occupations from the jobs of the page
-            skills = get_skills_from_iterable(jobs, ["title", "description"])
-            jobs, skills = filter_unskilled_jobs(jobs, skills)
-            occupations = get_occupations_from_iterable(jobs, ["title", "description"])
+            # Extract Skills and Occupations from the jobs and organizations
+            job_skills = get_skills_from_iterable(jobs, ["title", "description"])
+            jobs, organizations, job_skills = filter_unskilled_jobs(
+                jobs, organizations, job_skills
+            )
+
+            job_occupations = get_occupations_from_iterable(
+                jobs, ["title", "description"]
+            )
+
+            organization_skills = get_skills_from_iterable(
+                organizations, ["name", "description"]
+            )
+
+            # Insert organizations and their skills
+            # Create a map, because alignment will be lost after insertion because None(s) are filtered out
+            organization_skills_map = {
+                org.source_id: organization_skills[i]
+                for i, org in enumerate(organizations)
+                if org is not None
+            }
+
+            inserted_organizations = Organization.objects.bulk_create(
+                {
+                    org.source_id: org for org in organizations if org is not None
+                }.values(),
+                update_conflicts=True,
+                update_fields=["name", "description", "url", "country"],
+                unique_fields=["source", "source_id"],
+            )
+
+            organization_id_map = {
+                org.source_id: org.id for org in inserted_organizations
+            }
+
+            OrganizationSkill.objects.bulk_create(
+                [
+                    OrganizationSkill(
+                        organization_id=organization_id_map[org_source_id],
+                        skill_id=skill_id,
+                    )
+                    for org_source_id, org_skills in organization_skills_map.items()
+                    for skill_id in org_skills
+                ],
+                ignore_conflicts=True,
+            )
+
+            # Make jobs pointing to the correct related organizations
+            for job in jobs:
+                job.organization_id = (
+                    organization_id_map[job.organization_source_id]
+                    if job.organization_source_id is not None
+                    else None
+                )
 
             # Insert Jobs and their Skills and Occupations from the page
             count_before_insert = Job.objects.filter(source=source).count()
@@ -143,26 +264,27 @@ def insert_jobs():
                 unique_fields=["source", "source_id"],
             )
 
-            job_skills: List[JobSkill] = []
-            job_occupations: List[JobOccupation] = []
+            job_skill_objects: List[JobSkill] = []
+            job_occupation_objects: List[JobOccupation] = []
 
             for i, job in enumerate(created_jobs):
-                job_skills += [
-                    JobSkill(job_id=job.id, skill_id=skill_id) for skill_id in skills[i]
+                job_skill_objects += [
+                    JobSkill(job_id=job.id, skill_id=skill_id)
+                    for skill_id in job_skills[i]
                 ]
-                job_occupations += [
+                job_occupation_objects += [
                     JobOccupation(job_id=job.id, occupation_id=occupation_id)
-                    for occupation_id in occupations[i]
+                    for occupation_id in job_occupations[i]
                 ]
 
-            JobSkill.objects.bulk_create(job_skills, ignore_conflicts=True)
-            JobOccupation.objects.bulk_create(job_occupations, ignore_conflicts=True)
+            JobSkill.objects.bulk_create(job_skill_objects, ignore_conflicts=True)
+            JobOccupation.objects.bulk_create(
+                job_occupation_objects, ignore_conflicts=True
+            )
 
             logger.info(f"Inserted page {page} from {base_url}")
 
-            if (
-                count_before_insert == Job.objects.filter(source=source).count()
-            ):
+            if count_before_insert == Job.objects.filter(source=source).count():
                 logger.info(
                     f"Exiting {base_url} at page {page} early because an existing job was found at the database."
                 )

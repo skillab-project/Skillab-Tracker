@@ -14,7 +14,7 @@ from PyPDF2 import PdfReader
 from summa.summarizer import summarize
 from googletrans import Translator
 
-from api.models import KeyValue, Job
+from api.models import KeyValue, Job, Organization
 
 
 translator = Translator()
@@ -114,7 +114,7 @@ def get_skills_from_dataframe(df: pd.DataFrame, columns: List[str]) -> List[List
 
 
 def get_skills_from_iterable(
-    iterable: Iterable[object | Dict], fields: List[str]
+    iterable: Iterable[object | Dict | None], fields: List[str]
 ) -> List[List[str]]:
     """
     This function receives an iterable and a list of fields and returns a list of lists of skills.
@@ -130,8 +130,9 @@ def get_skills_from_iterable(
     if len(iterable) == 0:
         return []
 
+    none_obj = {k: "" for k in fields}
     if not isinstance(iterable[0], dict):
-        iterable = [vars(obj) for obj in iterable]
+        iterable = [vars(obj) if obj is not None else none_obj for obj in iterable]
 
     df = pd.DataFrame(iterable)
     return get_skills_from_dataframe(df, fields)
@@ -287,21 +288,26 @@ def translate_texts_fast(texts: List[str]) -> List[str]:
 
 
 def filter_unskilled_jobs(
-    jobs: List[Job], skills: List[List[str]]
+    jobs: List[Job],
+    organizations: List[Organization | None],
+    skills: List[List[str]],
 ) -> Tuple[List[Job], List[List[str]]]:
     filtered_jobs: List[Job] = []
+    filtered_organizations: List[Organization] = []
     filtered_skills: List[List[str]] = []
 
     for i, job_skills in enumerate(skills):
         if job_skills:
             filtered_jobs.append(jobs[i])
+            filtered_organizations.append(organizations[i])
             filtered_skills.append(job_skills)
 
-    return filtered_jobs, filtered_skills
+    return filtered_jobs, filtered_organizations, filtered_skills
+
 
 def get_descendants(id: str, map: Dict[str, List[str]], visited: Set[str]):
-        if id in map:
-            for child in map[id]: 
-                if child not in visited:
-                    visited.add(child)
-                    get_descendants(child, map, visited)
+    if id in map:
+        for child in map[id]:
+            if child not in visited:
+                visited.add(child)
+                get_descendants(child, map, visited)
