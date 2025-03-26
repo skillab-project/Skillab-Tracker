@@ -103,11 +103,10 @@ def insert_jobs():
         site_url = requests.get(f"{base_url}/en/jobs?page=0&limit=100")
         soup = BeautifulSoup(site_url.text, "html.parser")
 
-        # max_page = int(
-        #     soup.select_one(".ant-pagination li:nth-last-child(3)").get_text()
-        # )
-        max_page = 2
-
+        max_page = int(
+            soup.select_one(".ant-pagination li:nth-last-child(3)").get_text()
+        )
+        
         # Fetch all jobs of a page
         for page in range(max_page):
             site_url = requests.get(f"{base_url}/en/jobs?page={page}&limit=100")
