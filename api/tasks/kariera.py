@@ -65,25 +65,25 @@ def get_organization(relative_org_url: str, base_url: str, source: str) -> Organ
     soup = BeautifulSoup(requests.get(url).text, "html.parser")
 
     site = soup.select_one("[data-testid='company-website-visit-link']")
+
     desc = BeautifulSoup(
         soup.select_one("meta[property='og:description']")["content"],
         "html.parser",
     )
-
     site = site.get("href") if site is not None else url
 
     # jobs.de and lesjeudis.com the desc and name are the same
     if (
         desc
         and desc is not None
-        and desc.get_text() != soup.select_one(".CompanyHeader_name__637E3").get_text()
+        and desc.get_text() != soup.select_one(".JobCompanyName_name__V9AaS").get_text()
     ):
         desc = desc.get_text()
     else:
         desc = ""
 
     return Organization(
-        name=soup.select_one(".CompanyHeader_name__637E3").get_text(),
+        name=soup.select_one(".JobCompanyName_name__V9AaS").get_text(),
         description=desc,
         url=site,
         country=COUNTRY_MAP[base_url],
@@ -112,8 +112,9 @@ def insert_jobs():
             site_url = requests.get(f"{base_url}/en/jobs?page={page}&limit=100")
             soup = BeautifulSoup(site_url.text, "html.parser")
             job_urls = [
-                f"{base_url}{a['href']}" for a in soup.select(".JobCard_text__2DNt5")
+                f"{base_url}{a['href']}" for a in soup.select(".BaseJobCard_jobTitle__ehsas")
             ]
+
             jobs: List[Job] = []
             organizations: List[Union[Organization, None]] = []
 
@@ -122,9 +123,8 @@ def insert_jobs():
                     soup = BeautifulSoup(requests.get(job_url).text, "html.parser")
 
                     relative_org_url = soup.select_one(
-                        ".CompanyDetails_name__4ygJZ"
+                        ".JobCompanyName_name__V9AaS"
                     ).get("href")
-
                     organization = (
                         get_organization(relative_org_url, base_url, source)
                         if relative_org_url is not None
@@ -132,14 +132,19 @@ def insert_jobs():
                     )
                     organizations.append(organization)
 
-                    location, upload_date, minimum_level, job_type = (
-                        job.text for job in soup.select(".JobDetail_value__1yhn_")[:4]
-                    )
+                    job_details = [
+                        tag.get_text(strip=True)
+                        for tag in soup.select(".JobDetail_value__1yhn_")
+                        if tag.get_text(strip=True)  # ensures we capture non-empty text
+                    ]
 
+                   
+                    location, upload_date, minimum_level, job_type = job_details[:4]
+                
                     job = Job(
                         title=soup.select_one(".JobTitle_title__irhyN").get_text(),
                         description=soup.select_one(
-                            ".JobPost_mainBody__HP1vq"
+                            ".HtmlRenderer_renderer__mr82C"
                         ).get_text(),
                         experience_level=minimum_level,
                         type=job_type,
