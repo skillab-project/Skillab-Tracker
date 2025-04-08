@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 from typing import List, Union
-from itertools import batched
+from typing import Iterator, Iterable, List
 import logging
 import time
 import re
@@ -33,6 +33,18 @@ COUNTRY_MAP = {
     "https://lesjeudis.com": "France",
 }
 
+def batched(iterable: Iterable, batch_size: int) -> Iterator[List]:
+    #Yield successive n-sized chunks from the iterable.
+    batch: List = []
+    for item in iterable:
+        batch.append(item)
+        if len(batch) == batch_size:
+            yield batch
+            batch = []
+    
+    # Yield any remaining items in the batch that didn't fill up
+    if batch:
+        yield batch
 
 def parse_upload_date(upload_date: str) -> datetime.date:
     upload_date = upload_date.lower()
@@ -106,6 +118,8 @@ def insert_jobs():
         max_page = int(
             soup.select_one(".ant-pagination li:nth-last-child(3)").get_text()
         )
+
+
         
         # Fetch all jobs of a page
         for page in range(max_page):
