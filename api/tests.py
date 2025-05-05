@@ -11,7 +11,6 @@ class JobsTest(TestCase):
         # This test checks whether the job search API correctly filters jobs based on a given keyword, in this case "software".
 
         keyword = "software"
-        print(keyword)
         response = self.client.post("/api/jobs", data={"keywords": [keyword]})
 
         self.assertEqual(response.status_code, 200, "Response wasn't ok.")
