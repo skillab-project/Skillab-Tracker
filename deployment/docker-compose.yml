@@ -34,9 +34,7 @@ services:
     ports:
       - "5432:5432"
   skill_extractor:
-    build:
-      context: ..
-      dockerfile: deployment/skill_extractor/Dockerfile
+    image: konstantinospetrakis/esco-skill-extractor:latest
     container_name: skill_extractor
     # https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html required for GPU
     # runtime and environment can be removed if GPU is not available
