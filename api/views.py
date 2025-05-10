@@ -1,14 +1,31 @@
-from typing import List, Dict, Set
+from typing import List, Dict, Set, Literal
 
+from django.contrib.auth import authenticate
 from ninja import Router, Form
 from ninja.pagination import paginate
 
 from api.schemas import *
 from api.models import *
 from api.tasks._helpers import get_descendants
+from skillab.auth import GlobalAuth
 
 
 router = Router()
+
+
+@router.post(
+    "/login",
+    tags=["Auth"],
+    auth=None,
+    response={200: str, 403: Literal["Invalid credentials"]},
+)
+def login(request, data: UserLoginIn):
+    user = authenticate(request, username=data.username, password=data.password)
+
+    if user is None:
+        return 403, "Invalid credentials"
+
+    return GlobalAuth.generate_token(user)
 
 
 # ---------------------- Skills ----------------------
@@ -40,7 +57,9 @@ def skill_back_propagation(request, filters: BackPropagationFilter = Form(...)):
     return list(backpropagation_set)
 
 
-@router.post("utility/occupations-back-propagation", tags=["Utility"], response=List[str])
+@router.post(
+    "utility/occupations-back-propagation", tags=["Utility"], response=List[str]
+)
 def occupation_back_propagation(request, filters: BackPropagationFilter = Form(...)):
     occupations = filters.filter(IscoOccupation.objects.all())
     backpropagation_set = set()
@@ -52,9 +71,11 @@ def occupation_back_propagation(request, filters: BackPropagationFilter = Form(.
 
 
 @router.post("utility/skills-propagation", tags=["Utility"], response=List[str])
-def skills_propagation(request, propagation_in: PropagationIn =  Form(...)):
+def skills_propagation(request, propagation_in: PropagationIn = Form(...)):
     skills = EscoSkill.objects.all().values("id", "children")
-    skill_map: Dict[str, List[str]] = {skill["id"]: skill["children"] for skill in skills}
+    skill_map: Dict[str, List[str]] = {
+        skill["id"]: skill["children"] for skill in skills
+    }
     descendant_set: Set[str] = set()
 
     for skill_id in propagation_in.ids:
@@ -64,23 +85,28 @@ def skills_propagation(request, propagation_in: PropagationIn =  Form(...)):
 
 
 @router.post("utility/occupations-propagation", tags=["Utility"], response=List[str])
-def occupations_propagation(request, propagation_in: PropagationIn =  Form(...)):
+def occupations_propagation(request, propagation_in: PropagationIn = Form(...)):
     occupations = IscoOccupation.objects.all().values("id", "children")
-    occupation_map: Dict[str, List[str]] = {occupation["id"]: occupation["children"] for occupation in occupations}
+    occupation_map: Dict[str, List[str]] = {
+        occupation["id"]: occupation["children"] for occupation in occupations
+    }
     descendant_set: Set[str] = set()
 
     for occupation_id in propagation_in.ids:
-        get_descendants(occupation_id,occupation_map, descendant_set)
+        get_descendants(occupation_id, occupation_map, descendant_set)
 
     return list(descendant_set)
+
 
 # ---------------------- Projects ----------------------
 @router.post("projects", tags=["Project"], response=List[ProjectSchema])
 @paginate
 def get_projects(request, filters: ProjectFilter = Form(...)):
-    return filters.filter(Project.objects.all()).prefetch_related(
-        "skills", "organizations"
-    ).distinct()
+    return (
+        filters.filter(Project.objects.all())
+        .prefetch_related("skills", "organizations")
+        .distinct()
+    )
 
 
 @router.get("projects/sources", tags=["Project"], response=List[str])
@@ -92,9 +118,11 @@ def get_project_sources(request):
 @router.post("organizations", tags=["Organization"], response=List[OrganizationSchema])
 @paginate
 def get_organizations(request, filters: OrganizationFilter = Form(...)):
-    return filters.filter(Organization.objects.all()).prefetch_related(
-        "skills", "projects"
-    ).distinct()
+    return (
+        filters.filter(Organization.objects.all())
+        .prefetch_related("skills", "projects")
+        .distinct()
+    )
 
 
 @router.get("organizations/sources", tags=["Organization"], response=List[str])
@@ -130,7 +158,11 @@ def get_course_sources(request):
 @router.post("jobs", tags=["Job"], response=List[JobSchema])
 @paginate
 def get_jobs(request, filters: JobFilter = Form(...)):
-    return filters.filter(Job.objects.all()).prefetch_related("skills", "occupations").distinct()
+    return (
+        filters.filter(Job.objects.all())
+        .prefetch_related("skills", "occupations")
+        .distinct()
+    )
 
 
 @router.get("jobs/sources", tags=["Job"], response=List[str])
@@ -168,7 +200,11 @@ def get_law_policy_sources(request):
 )
 @paginate
 def get_law_publications(request, filters: LawPublicationFilter = Form(...)):
-    return filters.filter(LawPublication.objects.all()).prefetch_related("skills").distinct()
+    return (
+        filters.filter(LawPublication.objects.all())
+        .prefetch_related("skills")
+        .distinct()
+    )
 
 
 @router.get("law-publications/sources", tags=["LawPublication"], response=List[str])

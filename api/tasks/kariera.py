@@ -33,18 +33,20 @@ COUNTRY_MAP = {
     "https://lesjeudis.com": "France",
 }
 
+
 def batched(iterable: Iterable, batch_size: int) -> Iterator[List]:
-    #Yield successive n-sized chunks from the iterable.
+    # Yield successive n-sized chunks from the iterable.
     batch: List = []
     for item in iterable:
         batch.append(item)
         if len(batch) == batch_size:
             yield batch
             batch = []
-    
+
     # Yield any remaining items in the batch that didn't fill up
     if batch:
         yield batch
+
 
 def parse_upload_date(upload_date: str) -> datetime.date:
     upload_date = upload_date.lower()
@@ -77,6 +79,7 @@ def get_organization(relative_org_url: str, base_url: str, source: str) -> Organ
     soup = BeautifulSoup(requests.get(url).text, "html.parser")
 
     site = soup.select_one("[data-testid='company-website-visit-link']")
+    name_element = soup.select_one(".JobCompanyName_name__V9AaS")
 
     desc = BeautifulSoup(
         soup.select_one("meta[property='og:description']")["content"],
@@ -86,16 +89,16 @@ def get_organization(relative_org_url: str, base_url: str, source: str) -> Organ
 
     # jobs.de and lesjeudis.com the desc and name are the same
     if (
-        desc
-        and desc is not None
-        and desc.get_text() != soup.select_one(".JobCompanyName_name__V9AaS").get_text()
+        desc is not None
+        and name_element is not None
+        and desc.get_text() != name_element.get_text()
     ):
         desc = desc.get_text()
     else:
         desc = ""
 
     return Organization(
-        name=soup.select_one(".JobCompanyName_name__V9AaS").get_text(),
+        name="" if name_element is None else name_element.get_text(),
         description=desc,
         url=site,
         country=COUNTRY_MAP[base_url],
@@ -119,14 +122,13 @@ def insert_jobs():
             soup.select_one(".ant-pagination li:nth-last-child(3)").get_text()
         )
 
-
-        
         # Fetch all jobs of a page
         for page in range(max_page):
             site_url = requests.get(f"{base_url}/en/jobs?page={page}&limit=100")
             soup = BeautifulSoup(site_url.text, "html.parser")
             job_urls = [
-                f"{base_url}{a['href']}" for a in soup.select(".BaseJobCard_jobTitle__ehsas")
+                f"{base_url}{a['href']}"
+                for a in soup.select(".BaseJobCard_jobTitle__ehsas")
             ]
 
             jobs: List[Job] = []
@@ -152,9 +154,8 @@ def insert_jobs():
                         if tag.get_text(strip=True)  # ensures we capture non-empty text
                     ]
 
-                   
                     location, upload_date, minimum_level, job_type = job_details[:4]
-                
+
                     job = Job(
                         title=soup.select_one(".JobTitle_title__irhyN").get_text(),
                         description=soup.select_one(

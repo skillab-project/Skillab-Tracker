@@ -18,3 +18,4 @@ pyudemy
 gunicorn
 googletrans
 django-cors-headers
+pyjwt

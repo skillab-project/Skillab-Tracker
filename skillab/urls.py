@@ -6,6 +6,7 @@ from ninja import NinjaAPI
 from django.shortcuts import render
 from ninja.openapi.docs import DocsBase
 
+from .auth import GlobalAuth
 from api.views import router
 
 
@@ -20,7 +21,12 @@ media_urls = (
     else []
 )
 
-api = NinjaAPI(title="Skillab Tracker API", docs=CustomSwagger())
+api = NinjaAPI(
+    title="Skillab Tracker API",
+    auth=GlobalAuth(),
+    docs=CustomSwagger(),
+)
+
 api.add_router("", router)
 
 urlpatterns = [

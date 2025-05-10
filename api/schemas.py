@@ -41,6 +41,12 @@ def logic_list_foreign_key(field: str, values: List[str] | None, logic: LogicEnu
     return ~q
 
 
+# ---------------------- Auth ----------------------
+class UserLoginIn(Schema):
+    username: str
+    password: str
+
+
 # ---------------------- Skills ----------------------
 
 
