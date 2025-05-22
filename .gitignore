@@ -10,3 +10,5 @@ arxiv-metadata-oai-snapshot.json
 /**/oja_data/**/*.csv
 Cert.pem
 PrivateKey.pem
+deployment/storage/*.bin
+cleaned_data.csv

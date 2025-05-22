@@ -3,11 +3,10 @@ import logging
 import pandas as pd
 import urllib.parse
 import requests as req
-from googlesearch import search
+
+# from googlesearch import search
 from api.models import Profile, ProfileSkill
 from api.tasks._helpers import get_skills_from_iterable
-from django.db import transaction
-
 
 SOURCE = "linkedin"
 

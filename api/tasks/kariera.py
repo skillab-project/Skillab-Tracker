@@ -121,7 +121,7 @@ def insert_jobs():
         max_page = int(
             soup.select_one(".ant-pagination li:nth-last-child(3)").get_text()
         )
-
+      
         # Fetch all jobs of a page
         for page in range(max_page):
             site_url = requests.get(f"{base_url}/en/jobs?page={page}&limit=100")
@@ -130,7 +130,7 @@ def insert_jobs():
                 f"{base_url}{a['href']}"
                 for a in soup.select(".BaseJobCard_jobTitle__ehsas")
             ]
-
+           
             jobs: List[Job] = []
             organizations: List[Union[Organization, None]] = []
 
@@ -155,7 +155,7 @@ def insert_jobs():
                     ]
 
                     location, upload_date, minimum_level, job_type = job_details[:4]
-
+        
                     job = Job(
                         title=soup.select_one(".JobTitle_title__irhyN").get_text(),
                         description=soup.select_one(
@@ -166,7 +166,7 @@ def insert_jobs():
                         location=f"{location}, {COUNTRY_MAP[base_url]}",
                         upload_date=parse_upload_date(upload_date),
                         source=source,
-                        source_id=int(job_url.split("/")[-1]),
+                        source_id=int(job_url.rstrip('/').split('/')[-1].split('?')[0]),
                     )
 
                     # Store the organization_source_id because it will be mapped later
