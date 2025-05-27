@@ -27,8 +27,6 @@ services:
       - ./storage/postgresql.conf:/etc/postgresql.conf
       - ./storage/create_readonly.sh:/docker-entrypoint-initdb.d/create_readonly.sh
       - ./storage/trigram_index.sh:/docker-entrypoint-initdb.d/trigram_index.sh
-      - ./storage/restore.sh:/docker-entrypoint-initdb.d/restore.sh
-      - ./storage/dump.bin:/dump.bin
     networks:
       - storage_network
     ports:
