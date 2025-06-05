@@ -21,8 +21,8 @@ logger = logging.getLogger(__name__)
 
 BASE_URLS = [
     "https://kariera.gr",
-    "https://kariera.fr",
-    "https://jobs.de",
+    # "https://kariera.fr",
+    # "https://jobs.de",
     "https://lesjeudis.com",
 ]
 

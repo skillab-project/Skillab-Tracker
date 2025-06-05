@@ -65,9 +65,7 @@ docker compose up -d
 To create a dump:
 
 ```bash
-cd deployment
-source .env
-cd storage
+cd deployment/storage
 chmod +x dump.sh
 ./dump.sh
 ```
@@ -75,11 +73,7 @@ chmod +x dump.sh
 To restore a dump:
 
 ```bash
-cd deployment
-source .env
-cd storage
+cd deployment/storage
 chmod +x restore.sh
-./restore.sh
+./restore.sh # restores `deployment/storage/dump.bin` dump
 ```
-
-If the file `deployment/storage/dump.bin` exists, docker upon creation will use it automatically to restore the database.
