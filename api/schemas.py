@@ -1,7 +1,8 @@
 from enum import Enum
-from typing import List, Any
+from typing import List
 from datetime import date
 
+from django.contrib.postgres.search import SearchQuery
 from ninja import ModelSchema, FilterSchema, Schema
 from ninja.schema import Field
 from django.db.models import Q
@@ -39,6 +40,34 @@ def logic_list_foreign_key(field: str, values: List[str] | None, logic: LogicEnu
     for value in values or []:
         q |= ~Q(**{f"{field}": value})
     return ~q
+
+
+class FilterKeywords(FilterSchema):
+    keywords: List[str] = Field(
+        None,
+        description="Keywords that must be included.",
+    )
+
+    keywords_logic: LogicEnum = Field(
+        LogicEnum.or_,
+        description="The logic to use when filtering by keywords.",
+    )
+
+    def filter_keywords_logic(self, _: LogicEnum) -> Q:
+        return Q()
+
+    def filter_keywords(self, values: List[str]) -> Q:
+        if not values:
+            return Q()
+
+        search = SearchQuery(values[0])
+        for word in values[1:]:
+            if self.keywords_logic == LogicEnum.and_:
+                search &= SearchQuery(word)
+            else:
+                search |= SearchQuery(word)
+
+        return Q(search_vector=search)
 
 
 # ---------------------- Auth ----------------------
@@ -289,7 +318,7 @@ class IscoOccupationFilter(FilterSchema):
 class ProjectSchema(ModelSchema):
     class Meta:
         model = Project
-        fields = "__all__"
+        exclude = ["search_vector"]
 
     skills: List[str]
     organizations: List[int]
@@ -303,7 +332,7 @@ class ProjectSchema(ModelSchema):
         return obj.organizations.values_list("organization_id", flat=True)
 
 
-class ProjectFilter(FilterSchema):
+class ProjectFilter(FilterKeywords):
     ids: List[int] = Field(
         None,
         q="id__in",
@@ -322,17 +351,6 @@ class ProjectFilter(FilterSchema):
     skill_ids_logic: LogicEnum = Field(
         LogicEnum.or_,
         description="The logic to use when filtering by skill IDs",
-    )
-
-    keywords: List[str] = Field(
-        None,
-        description="A keyword that must be included in project's title or objective",
-        example=["software"],
-    )
-
-    keywords_logic: LogicEnum = Field(
-        LogicEnum.or_,
-        description="The logic to use when filtering by keywords",
     )
 
     start_date: date = Field(
@@ -372,18 +390,12 @@ class ProjectFilter(FilterSchema):
     def filter_skill_ids(self, values: List[str]) -> Q:
         return logic_list_foreign_key("skills__skill_id", values, self.skill_ids_logic)
 
-    def filter_keywords_logic(self, _: LogicEnum) -> Q:
-        return Q()
-
-    def filter_keywords(self, values: List[str]) -> Q:
-        return logic_list(["title", "objective"], values, self.keywords_logic)
-
 
 # ---------------------- Organizations ----------------------
 class OrganizationSchema(ModelSchema):
     class Meta:
         model = Organization
-        fields = "__all__"
+        exclude = ["search_vector"]
 
     skills: List[str]
     projects: List[int]
@@ -397,7 +409,7 @@ class OrganizationSchema(ModelSchema):
         return obj.skills.values_list("skill_id", flat=True)
 
 
-class OrganizationFilter(FilterSchema):
+class OrganizationFilter(FilterKeywords):
     ids: List[int] = Field(
         None,
         q="id__in",
@@ -414,17 +426,6 @@ class OrganizationFilter(FilterSchema):
     skill_ids_logic: LogicEnum = Field(
         LogicEnum.or_,
         description="The logic to use when filtering by skill IDs",
-    )
-
-    keywords: List[str] = Field(
-        None,
-        description="Keywords that must be included in organization's name or description",
-        example=["software"],
-    )
-
-    keywords_logic: LogicEnum = Field(
-        LogicEnum.or_,
-        description="The logic to use when filtering by keywords",
     )
 
     projects: List[int] = Field(
@@ -458,9 +459,6 @@ class OrganizationFilter(FilterSchema):
     def filter_skill_ids(self, values: List[str]) -> Q:
         return logic_list_foreign_key("skills__skill_id", values, self.skill_ids_logic)
 
-    def filter_keywords_logic(self, _: LogicEnum) -> Q:
-        return Q()
-
     def filter_projects_logic(self, _: LogicEnum) -> Q:
         return Q()
 
@@ -469,15 +467,12 @@ class OrganizationFilter(FilterSchema):
             "projects__project_id", values, self.projects_logic
         )
 
-    def filter_keywords(self, values: List[str]) -> Q:
-        return logic_list(["name", "description"], values, self.keywords_logic)
-
 
 # ---------------------- Articles ----------------------
 class ArticleSchema(ModelSchema):
     class Meta:
         model = Article
-        fields = "__all__"
+        exclude = ["search_vector"]
 
     skills: List[str]
 
@@ -486,23 +481,12 @@ class ArticleSchema(ModelSchema):
         return obj.skills.values_list("skill_id", flat=True)
 
 
-class ArticleFilter(FilterSchema):
+class ArticleFilter(FilterKeywords):
     ids: List[int] = Field(
         None,
         q="id__in",
         description="A list of IDs that must included in the returned articles",
         example=[],
-    )
-
-    keywords: List[str] = Field(
-        None,
-        description="Keywords that must be included in article's title, abstract or journal",
-        example=["python"],
-    )
-
-    keywords_logic: LogicEnum = Field(
-        LogicEnum.or_,
-        description="The logic to use when filtering by keywords",
     )
 
     skill_ids: List[str] = Field(
@@ -551,18 +535,12 @@ class ArticleFilter(FilterSchema):
     def filter_skill_ids(self, values: List[str]) -> Q:
         return logic_list_foreign_key("skills__skill_id", values, self.skill_ids_logic)
 
-    def filter_keywords_logic(self, _: LogicEnum) -> Q:
-        return Q()
-
-    def filter_keywords(self, values: List[str]) -> Q:
-        return logic_list(["title", "summary"], values, self.keywords_logic)
-
 
 # ---------------------- Courses ----------------------
 class CourseSchema(ModelSchema):
     class Meta:
         model = Course
-        fields = "__all__"
+        exclude = ["search_vector"]
 
     skills: List[str]
 
@@ -571,23 +549,12 @@ class CourseSchema(ModelSchema):
         return obj.skills.values_list("skill_id", flat=True)
 
 
-class CourseFilter(FilterSchema):
+class CourseFilter(FilterKeywords):
     ids: List[int] = Field(
         None,
         q="id__in",
         description="A list of IDs that must included in the returned courses",
         example=[],
-    )
-
-    keywords: List[str] = Field(
-        None,
-        description="Keywords that must be included in course's title, or description",
-        example=["python"],
-    )
-
-    keywords_logic: LogicEnum = Field(
-        LogicEnum.or_,
-        description="The logic to use when filtering by keywords",
     )
 
     skill_ids: List[str] = Field(
@@ -662,18 +629,12 @@ class CourseFilter(FilterSchema):
     def filter_skill_ids(self, values: List[str]) -> Q:
         return logic_list_foreign_key("skills__skill_id", values, self.skill_ids_logic)
 
-    def filter_keywords_logic(self, _: LogicEnum) -> Q:
-        return Q()
-
-    def filter_keywords(self, values: List[str]) -> Q:
-        return logic_list(["title", "description"], values, self.keywords_logic)
-
 
 # ---------------------- Jobs ----------------------
 class JobSchema(ModelSchema):
     class Meta:
         model = Job
-        fields = "__all__"
+        exclude = ["search_vector"]
 
     skills: List[str]
     occupations: List[str]
@@ -687,7 +648,7 @@ class JobSchema(ModelSchema):
         return obj.occupations.values_list("occupation_id", flat=True)
 
 
-class JobFilter(FilterSchema):
+class JobFilter(FilterKeywords):
     ids: List[int] = Field(
         None,
         q="id__in",
@@ -725,17 +686,6 @@ class JobFilter(FilterSchema):
         example=[],
     )
 
-    keywords: List[str] = Field(
-        None,
-        description="Keywords that must be included in job's title, description or location",
-        example=["python"],
-    )
-
-    keywords_logic: LogicEnum = Field(
-        LogicEnum.or_,
-        description="The logic to use when filtering by keywords",
-    )
-
     min_upload_date: date = Field(
         None,
         q="upload_date__gte",
@@ -762,16 +712,6 @@ class JobFilter(FilterSchema):
     def filter_skill_ids(self, values: List[str]) -> Q:
         return logic_list_foreign_key("skills__skill_id", values, self.skill_ids_logic)
 
-    def filter_keywords_logic(self, _: LogicEnum) -> Q:
-        return Q()
-
-    def filter_keywords(self, values: List[str]) -> Q:
-        return logic_list(
-            ["title", "description", "location", "type", "experience_level"],
-            values,
-            self.keywords_logic,
-        )
-
     def filter_occupation_ids_logic(self, _: LogicEnum) -> Q:
         return Q()
 
@@ -785,7 +725,7 @@ class JobFilter(FilterSchema):
 class ProfileSchema(ModelSchema):
     class Meta:
         model = Profile
-        fields = "__all__"
+        exclude = ["search_vector"]
 
     skills: List[str]
 
@@ -794,7 +734,7 @@ class ProfileSchema(ModelSchema):
         return obj.skills.values_list("skill_id", flat=True)
 
 
-class ProfileFilter(FilterSchema):
+class ProfileFilter(FilterKeywords):
     ids: List[int] = Field(
         None,
         q="id__in",
@@ -815,17 +755,6 @@ class ProfileFilter(FilterSchema):
         description="The logic to use when filtering by skill IDs",
     )
 
-    keywords: List[str] = Field(
-        None,
-        description="Keywords that must be included in profile's name, content, occupation or location",
-        example=["python"],
-    )
-
-    keywords_logic: LogicEnum = Field(
-        LogicEnum.or_,
-        description="The logic to use when filtering by keywords",
-    )
-
     sources: List[str] = Field(
         None,
         q="source__in",
@@ -839,22 +768,12 @@ class ProfileFilter(FilterSchema):
     def filter_skill_ids(self, values: List[str]) -> Q:
         return logic_list_foreign_key("skills__skill_id", values, self.skill_ids_logic)
 
-    def filter_keywords_logic(self, _: LogicEnum) -> Q:
-        return Q()
-
-    def filter_keywords(self, values: List[str]) -> Q:
-        return logic_list(
-            ["full_name", "location", "content", "occupation"],
-            values,
-            self.keywords_logic,
-        )
-
 
 # ---------------------- Law Policies ----------------------
 class LawPolicySchema(ModelSchema):
     class Meta:
         model = LawPolicy
-        fields = "__all__"
+        exclude = ["search_vector"]
 
     skills: List[str]
 
@@ -863,7 +782,7 @@ class LawPolicySchema(ModelSchema):
         return obj.skills.values_list("skill_id", flat=True)
 
 
-class LawPolicyFilter(FilterSchema):
+class LawPolicyFilter(FilterKeywords):
     ids: List[int] = Field(
         None,
         q="id__in",
@@ -880,17 +799,6 @@ class LawPolicyFilter(FilterSchema):
     skill_ids_logic: LogicEnum = Field(
         LogicEnum.or_,
         description="The logic to use when filtering by skill IDs",
-    )
-
-    keywords: List[str] = Field(
-        None,
-        description="Keywords that must be included in law policy's title, summary, or authors",
-        example=["software"],
-    )
-
-    keywords_logic: LogicEnum = Field(
-        LogicEnum.or_,
-        description="The logic to use when filtering by keywords",
     )
 
     min_publication_date: date = Field(
@@ -940,18 +848,12 @@ class LawPolicyFilter(FilterSchema):
     def filter_skill_ids(self, values: List[str]) -> Q:
         return logic_list_foreign_key("skills__skill_id", values, self.skill_ids_logic)
 
-    def filter_keywords_logic(self, _: LogicEnum) -> Q:
-        return Q()
-
-    def filter_keywords(self, values: List[str]) -> Q:
-        return logic_list(["title", "summary", "authors"], values, self.keywords_logic)
-
 
 # ---------------------- Law Publications ----------------------
 class LawPublicationSchema(ModelSchema):
     class Meta:
         model = LawPublication
-        fields = "__all__"
+        exclude = ["search_vector"]
 
     skills: List[str]
 
@@ -960,7 +862,7 @@ class LawPublicationSchema(ModelSchema):
         return obj.skills.values_list("skill_id", flat=True)
 
 
-class LawPublicationFilter(FilterSchema):
+class LawPublicationFilter(FilterKeywords):
     ids: List[int] = Field(
         None,
         q="id__in",
@@ -977,17 +879,6 @@ class LawPublicationFilter(FilterSchema):
     skill_ids_logic: LogicEnum = Field(
         LogicEnum.or_,
         description="The logic to use when filtering by skill IDs",
-    )
-
-    keywords: List[str] = Field(
-        None,
-        description="Keywords that must be included in law publication's title, authors, summary",
-        example=["Greece"],
-    )
-
-    keywords_logic: LogicEnum = Field(
-        LogicEnum.or_,
-        description="The logic to use when filtering by keywords",
     )
 
     isbns: List[str] = Field(
@@ -1023,9 +914,3 @@ class LawPublicationFilter(FilterSchema):
 
     def filter_skill_ids(self, values: List[str]) -> Q:
         return logic_list_foreign_key("skills__skill_id", values, self.skill_ids_logic)
-
-    def filter_keywords_logic(self, _: LogicEnum) -> Q:
-        return Q()
-
-    def filter_keywords(self, values: List[str]) -> Q:
-        return logic_list(["title", "authors", "summary"], values, self.keywords_logic)

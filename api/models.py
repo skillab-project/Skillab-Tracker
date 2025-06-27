@@ -1,8 +1,10 @@
 from django.db import models
 from django.core.validators import MaxValueValidator, MinValueValidator
+from django.contrib.postgres.search import SearchVectorField
 from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.indexes import GinIndex
 from postgres_copy import CopyManager
+import pgtrigger
 
 
 class EscoSkill(models.Model):
@@ -81,13 +83,16 @@ class Project(models.Model):
                 fields=["source", "source_id"], name="unique_source_project"
             )
         ]
-        indexes = [
-            GinIndex(
-                fields=["title", "objective"],
-                opclasses=["gin_trgm_ops", "gin_trgm_ops"],
-                name="project_search",
+        indexes = [GinIndex(fields=["search_vector"])]
+        triggers = [
+            pgtrigger.UpdateSearchVector(
+                name="project_search_vector",
+                vector_field="search_vector",
+                document_fields=["title", "objective"],
             )
         ]
+
+    search_vector = SearchVectorField(null=True)
 
     title = models.CharField(max_length=16384, help_text="Title of the project")
     start_date = models.DateField(
@@ -156,13 +161,23 @@ class Organization(models.Model):
             )
         ]
 
-        indexes = [
-            GinIndex(
-                fields=["name", "description"],
-                opclasses=["gin_trgm_ops", "gin_trgm_ops"],
-                name="organization_search",
+        indexes = [GinIndex(fields=["search_vector"])]
+        triggers = [
+            pgtrigger.UpdateSearchVector(
+                name="organization_search_vector",
+                vector_field="search_vector",
+                document_fields=[
+                    "name",
+                    "description",
+                    "country",
+                    "city",
+                    "postcode",
+                    "street",
+                ],
             )
         ]
+
+    search_vector = SearchVectorField(null=True)
 
     name = models.CharField(max_length=16384, help_text="Name of the organization")
     description = models.TextField(
@@ -264,13 +279,16 @@ class Article(models.Model):
             )
         ]
 
-        indexes = [
-            GinIndex(
-                fields=["title", "summary"],
-                opclasses=["gin_trgm_ops", "gin_trgm_ops"],
-                name="article_search",
+        indexes = [GinIndex(fields=["search_vector"])]
+        triggers = [
+            pgtrigger.UpdateSearchVector(
+                name="article_search_vector",
+                vector_field="search_vector",
+                document_fields=["title", "summary", "doi", "authors"],
             )
         ]
+
+    search_vector = SearchVectorField(null=True)
 
     title = models.CharField(max_length=16384, help_text="Title of the article")
     summary = models.TextField(
@@ -369,13 +387,16 @@ class Course(models.Model):
             )
         ]
 
-        indexes = [
-            GinIndex(
-                fields=["title", "description"],
-                opclasses=["gin_trgm_ops", "gin_trgm_ops"],
-                name="course_search",
+        indexes = [GinIndex(fields=["search_vector"])]
+        triggers = [
+            pgtrigger.UpdateSearchVector(
+                name="course_search_vector",
+                vector_field="search_vector",
+                document_fields=["title", "description"],
             )
         ]
+
+    search_vector = SearchVectorField(null=True)
 
     title = models.CharField(max_length=16384, help_text="Title of the course")
     description = models.TextField(
@@ -440,19 +461,22 @@ class Job(models.Model):
             )
         ]
 
-        indexes = [
-            GinIndex(
-                fields=["title", "description", "location", "type", "experience_level"],
-                opclasses=[
-                    "gin_trgm_ops",
-                    "gin_trgm_ops",
-                    "gin_trgm_ops",
-                    "gin_trgm_ops",
-                    "gin_trgm_ops",
+        indexes = [GinIndex(fields=["search_vector"])]
+        triggers = [
+            pgtrigger.UpdateSearchVector(
+                name="job_search_vector",
+                vector_field="search_vector",
+                document_fields=[
+                    "title",
+                    "description",
+                    "location",
+                    "type",
+                    "experience_level",
                 ],
-                name="job_search",
-            ),
+            )
         ]
+
+    search_vector = SearchVectorField(null=True)
 
     organization = models.ForeignKey(
         Organization,
@@ -556,18 +580,21 @@ class Profile(models.Model):
             )
         ]
 
-        indexes = [
-            GinIndex(
-                fields=["full_name", "location", "content", "occupation"],
-                opclasses=[
-                    "gin_trgm_ops",
-                    "gin_trgm_ops",
-                    "gin_trgm_ops",
-                    "gin_trgm_ops",
+        indexes = [GinIndex(fields=["search_vector"])]
+        triggers = [
+            pgtrigger.UpdateSearchVector(
+                name="profile_search_vector",
+                vector_field="search_vector",
+                document_fields=[
+                    "full_name",
+                    "location",
+                    "content",
+                    "occupation",
                 ],
-                name="profile_search",
             )
         ]
+
+    search_vector = SearchVectorField(null=True)
 
     full_name = models.CharField(
         null=True, blank=True, max_length=16384, help_text="Name of the user."
@@ -635,13 +662,17 @@ class LawPolicy(models.Model):
                 fields=["source", "source_id"], name="unique_source_law_policy"
             )
         ]
-        indexes = [
-            GinIndex(
-                fields=["title", "summary", "authors"],
-                opclasses=["gin_trgm_ops", "gin_trgm_ops", "gin_trgm_ops"],
-                name="law_policy_search",
-            ),
+
+        indexes = [GinIndex(fields=["search_vector"])]
+        triggers = [
+            pgtrigger.UpdateSearchVector(
+                name="law_policy_search_vector",
+                vector_field="search_vector",
+                document_fields=["title", "summary", "authors", "type"],
+            )
         ]
+
+    search_vector = SearchVectorField(null=True)
 
     title = models.CharField(max_length=16384, help_text="Title of the law/policy")
     summary = models.TextField(
@@ -715,13 +746,16 @@ class LawPublication(models.Model):
                 fields=["source", "source_id"], name="unique_source_law_publication"
             )
         ]
-        indexes = [
-            GinIndex(
-                fields=["title", "authors", "summary"],
-                opclasses=["gin_trgm_ops", "gin_trgm_ops", "gin_trgm_ops"],
-                name="law_publication_search",
+        indexes = [GinIndex(fields=["search_vector"])]
+        triggers = [
+            pgtrigger.UpdateSearchVector(
+                name="law_publication_search_vector",
+                vector_field="search_vector",
+                document_fields=["title", "summary", "authors", "isbn"],
             )
         ]
+
+    search_vector = SearchVectorField(null=True)
 
     title = models.CharField(max_length=16384, help_text="Title of the law publication")
     authors = models.TextField(

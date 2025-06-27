@@ -1,6 +1,9 @@
+from typing import List
 from pathlib import Path
 
 from dotenv import dotenv_values
+from ninja.orm.fields import TYPES
+
 
 CONFIG = dotenv_values(".env")
 
@@ -23,7 +26,8 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "django_q",
-    "corsheaders"
+    "corsheaders",
+    "pgtrigger",
 ]
 
 MIDDLEWARE = [
@@ -158,3 +162,5 @@ LOGGING = {
 
 NINJA_PAGINATION_CLASS = "ninja.pagination.PageNumberPagination"
 NINJA_PAGINATION_PER_PAGE = 300
+
+TYPES["SearchVectorField"] = List[int]

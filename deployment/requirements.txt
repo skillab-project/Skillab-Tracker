@@ -19,3 +19,4 @@ gunicorn
 googletrans
 django-cors-headers
 pyjwt
+django-pgtrigger

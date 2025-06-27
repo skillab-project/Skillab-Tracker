@@ -74,11 +74,6 @@ class Command(BaseCommand):
             "ILO from scraper", "api.tasks.ilo.get_publications", Schedule.WEEKLY
         )
         self.create_schedule(
-            "LinkedIn from linkedin-api (scraping)",
-            "api.tasks.linkedin.get_jobs",
-            Schedule.HOURLY,
-        )
-        self.create_schedule(
             "StackExchange using api", "api.tasks.stack.get_profiles", Schedule.DAILY
         )
         self.create_schedule(
