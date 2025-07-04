@@ -46,6 +46,7 @@ for i, file in enumerate(oja_files):
             "skill",
             "city",
             "country",
+            "country_id",
             "contract",
             "working_time",
             "experience",
@@ -53,8 +54,10 @@ for i, file in enumerate(oja_files):
     ]
 
     # Find location and drop old columns
-    df["location"] = df["city"] + ", " + df["country"]
+    df["location"] = df["city"].fillna("") + ", " + df["country"]
+    df["location"] = df["location"].str.replace("^, ", "", regex=True).str.strip()
     df.drop(columns=["city", "country"], inplace=True)
+    df.rename(columns={"country_id": "location_code"}, inplace=True)
 
     # Find type and drop old columns
     df["type"] = df["contract"] + ", " + df["working_time"]
@@ -85,6 +88,7 @@ for i, file in enumerate(oja_files):
     df = df.groupby("source_id").agg(
         {
             "location": "first",
+            "location_code": "first",
             "type": "first",
             "upload_date": "first",
             "experience_level": "first",
@@ -100,6 +104,7 @@ for i, file in enumerate(oja_files):
         [
             Job(
                 location=row["location"],
+                location_code=row["location_code"],
                 type=row["type"],
                 upload_date=row["upload_date"],
                 experience_level=row["experience_level"],
@@ -112,6 +117,7 @@ for i, file in enumerate(oja_files):
         unique_fields=["source_id", "source"],
         update_fields=[
             "location",
+            "location_code",
             "type",
             "upload_date",
             "experience_level",

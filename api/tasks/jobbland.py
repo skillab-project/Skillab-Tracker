@@ -59,12 +59,6 @@ def insert_jobs():
                     soup.find_all("p", class_="header__info")[0].find("a").text.strip()
                 )
 
-                upload_date = (
-                    soup.find_all("p", class_="header__info")[1]
-                    .find("span")
-                    .text.split()[-1]
-                )
-
                 jobs.append(
                     Job(
                         title=soup.select_one(".header__title").get_text(),
@@ -74,6 +68,7 @@ def insert_jobs():
                         experience_level=None,
                         type=None,
                         location=f"{location}, Sweden",
+                        location_code="SE",
                         upload_date=soup.find_all("p", class_="header__info")[1]
                         .find("span")
                         .text.split()[-1],

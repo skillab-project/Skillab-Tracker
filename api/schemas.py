@@ -699,6 +699,13 @@ class JobFilter(FilterKeywords):
         example="",
     )
 
+    location_code: List[str] = Field(
+        None,
+        q="location_code__in",
+        description="Only jobs from these location codes will be returned",
+        example=["GR", "DE", "FR"],
+    )
+
     sources: List[str] = Field(
         None,
         q="source__in",

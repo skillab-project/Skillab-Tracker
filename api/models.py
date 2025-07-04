@@ -506,6 +506,12 @@ class Job(models.Model):
     location = models.CharField(
         max_length=16384, null=True, blank=True, help_text="Location of the job."
     )
+    location_code = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        help_text="Location code of the job (e.g. GR, DE, FR, ...)",
+    )
     upload_date = models.DateField(
         null=True, blank=True, help_text="Date when the job was uploaded."
     )
