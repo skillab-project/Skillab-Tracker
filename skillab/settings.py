@@ -28,6 +28,7 @@ INSTALLED_APPS = [
     "django_q",
     "corsheaders",
     "pgtrigger",
+    "django_fast_count",
 ]
 
 MIDDLEWARE = [
@@ -160,7 +161,6 @@ LOGGING = {
     },
 }
 
-NINJA_PAGINATION_CLASS = "ninja.pagination.PageNumberPagination"
 NINJA_PAGINATION_PER_PAGE = 300
 
 TYPES["SearchVectorField"] = List[int]

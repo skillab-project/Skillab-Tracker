@@ -2,12 +2,12 @@ from typing import List, Dict, Set, Literal
 
 from django.contrib.auth import authenticate
 from ninja import Router, Form
-from ninja.pagination import paginate
 
+from skillab.auth import GlobalAuth
+from api.tasks._helpers import get_descendants
 from api.schemas import *
 from api.models import *
-from api.tasks._helpers import get_descendants
-from skillab.auth import GlobalAuth
+from api.paginator import paginate
 
 
 router = Router()

@@ -1,10 +1,25 @@
+from datetime import timedelta
+
 from django.db import models
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.contrib.postgres.search import SearchVectorField
 from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.indexes import GinIndex
-from postgres_copy import CopyManager
+from postgres_copy import CopyManager, CopyQuerySet
+from django_fast_count.managers import FastCountManager, FastCountQuerySet
 import pgtrigger
+
+
+class CopyAndFastQuerySet(FastCountQuerySet, CopyQuerySet):
+    pass
+
+
+class CopyAndFastCountManager(FastCountManager):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+    def get_queryset(self):
+        return CopyAndFastQuerySet(self.model, using=self._db, manager_instance=self)
 
 
 class EscoSkill(models.Model):
@@ -348,7 +363,9 @@ class Article(models.Model):
         help_text="ID of the article in the source database",
     )
 
-    objects = CopyManager()
+    objects = CopyAndFastCountManager(
+        expire_cached_counts_after=timedelta(hours=1), cache_counts_larger_than=100_000
+    )
 
     def __str__(self):
         return f"{self.title} by {self.authors}"
@@ -524,6 +541,10 @@ class Job(models.Model):
         null=True,
         blank=True,
         help_text="ID of the job in the source database",
+    )
+
+    objects = FastCountManager(
+        expire_cached_counts_after=timedelta(hours=1), cache_counts_larger_than=100_000
     )
 
     def __str__(self):

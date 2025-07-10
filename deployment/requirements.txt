@@ -20,3 +20,4 @@ googletrans
 django-cors-headers
 pyjwt
 django-pgtrigger
+django-fast-count
