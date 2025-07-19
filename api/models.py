@@ -364,7 +364,7 @@ class Article(models.Model):
     )
 
     objects = CopyAndFastCountManager(
-        expire_cached_counts_after=timedelta(hours=1), cache_counts_larger_than=100_000
+        expire_cached_counts_after=timedelta(days=1), cache_counts_larger_than=100_000
     )
 
     def __str__(self):
@@ -544,7 +544,7 @@ class Job(models.Model):
     )
 
     objects = FastCountManager(
-        expire_cached_counts_after=timedelta(hours=1), cache_counts_larger_than=100_000
+        expire_cached_counts_after=timedelta(days=1), cache_counts_larger_than=100_000
     )
 
     def __str__(self):

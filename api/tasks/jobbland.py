@@ -1,6 +1,7 @@
 from typing import List
 import logging
 import time
+import re
 
 from api.models import Job, JobOccupation, JobSkill
 
@@ -27,6 +28,8 @@ def insert_jobs():
 
     pagination_links = soup.find_all("a", class_="ds-pagination__link")
     max_page = int((pagination_links[-2].get("aria-label", "")).split()[-1])
+    
+
 
     for page in range(1, max_page + 1):
 
@@ -54,11 +57,9 @@ def insert_jobs():
                 title = soup.select_one(".header__title").get_text()
 
                 description = soup.select_one(".description--jobentry").get_text()
-
-                location = (
-                    soup.find_all("p", class_="header__info")[0].find("a").text.strip()
-                )
-
+    
+                match = re.search(r"\d{4}-\d{2}-\d{2}", soup.get_text())
+                
                 jobs.append(
                     Job(
                         title=soup.select_one(".header__title").get_text(),
@@ -67,11 +68,9 @@ def insert_jobs():
                         ).get_text(),
                         experience_level=None,
                         type=None,
-                        location=f"{location}, Sweden",
+                        location="Sweden",
                         location_code="SE",
-                        upload_date=soup.find_all("p", class_="header__info")[1]
-                        .find("span")
-                        .text.split()[-1],
+                        upload_date=match.group(0),
                         source=SOURCE,
                         source_id=int(job_url.split("-")[-1]),
                     )
