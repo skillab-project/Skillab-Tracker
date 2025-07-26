@@ -276,7 +276,7 @@ def insert_jobs():
                 )
 
             # Insert Jobs and their Skills and Occupations from the page
-            count_before_insert = Job.objects.filter(source=source).count()
+            count_before_insert = Job._base_manager.filter(source=source).count()
             created_jobs = Job.objects.bulk_create(
                 jobs,
                 update_conflicts=True,
@@ -311,7 +311,7 @@ def insert_jobs():
 
             logger.info(f"Inserted page {page} from {base_url}")
 
-            if count_before_insert == Job.objects.filter(source=source).count():
+            if count_before_insert == Job._base_manager.filter(source=source).count():
                 logger.info(
                     f"Exiting {base_url} at page {page} early because an existing job was found at the database."
                 )

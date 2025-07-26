@@ -194,7 +194,7 @@ def get_courses():
     logger.info(f"Starting to fetch courses from {max_page} pages.")
 
     for page in range(1, max_page + 1):
-        existing_courses_count = Course.objects.filter(source=SOURCE).count()
+        existing_courses_count = Course._base_manager.filter(source=SOURCE).count()
         courses = []
 
         try:
@@ -274,7 +274,7 @@ def get_courses():
                 f"{len(inserted_courses)} courses and their skills have been inserted from page {page}."
             )
 
-            new_courses_count = Course.objects.filter(source=SOURCE).count()
+            new_courses_count = Course._base_manager.filter(source=SOURCE).count()
             if new_courses_count != existing_courses_count + len(inserted_courses):
                 logger.info(
                     f"Early stopping at page {page} because some courses in that page already existed."

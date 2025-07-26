@@ -28,8 +28,6 @@ def insert_jobs():
 
     pagination_links = soup.find_all("a", class_="ds-pagination__link")
     max_page = int((pagination_links[-2].get("aria-label", "")).split()[-1])
-    
-
 
     for page in range(1, max_page + 1):
 
@@ -57,9 +55,9 @@ def insert_jobs():
                 title = soup.select_one(".header__title").get_text()
 
                 description = soup.select_one(".description--jobentry").get_text()
-    
+
                 match = re.search(r"\d{4}-\d{2}-\d{2}", soup.get_text())
-                
+
                 jobs.append(
                     Job(
                         title=soup.select_one(".header__title").get_text(),
@@ -97,7 +95,7 @@ def insert_jobs():
         occupations = get_occupations_from_iterable(jobs, ["title", "description"])
 
         # Insert Jobs and their Skills and Occupations from the page
-        count_before_insert = Job.objects.filter(source=SOURCE).count()
+        count_before_insert = Job._base_manager.filter(source=SOURCE).count()
         created_jobs = Job.objects.bulk_create(
             jobs,
             update_conflicts=True,
@@ -129,7 +127,7 @@ def insert_jobs():
 
         logger.info(f"Inserted page {page} from {SOURCE}")
 
-        if count_before_insert == Job.objects.filter(source=SOURCE).count():
+        if count_before_insert == Job._base_manager.filter(source=SOURCE).count():
             logger.info(
                 f"Exiting {SOURCE} at page {page} early because the page was full of existing jobs."
             )
