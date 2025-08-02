@@ -1,4 +1,28 @@
-from typing import List, Tuple
+"""
+Udacity has a real weird structure for their site.
+
+There are projects (courses containers) that follow a totally different structure from others.
+We categorize these projects as modern or legacy based on their UI.
+Furthermore, projects apart from their UI can be categorized as ones that contain multiple courses or not.
+
+Case 1: Modern Project with Single Course
+Example: Cannot find an example.
+
+Case 2: Modern Project with Multiple Courses
+Example: https://www.udacity.com/course/ai-for-business-leaders--nd054
+
+Case 3: Legacy Project with Single Course
+Example: https://www.udacity.com/course/introduction-to-data-analytics-for-business--cd0022
+
+Case 4: Legacy Project with Multiple Courses
+Example: https://www.udacity.com/course/business-analytics-with-power-bi--nd0981
+
+Warning: Cases are not always concisest, but most likely. Maybe it's from what server the page is served.
+
+At this point it's not working, but it could be fixed if someone gave a lot of time to it. 
+"""
+
+from typing import List
 from datetime import datetime
 import logging
 import atexit
@@ -19,178 +43,210 @@ from api.tasks._helpers import get_skills_from_iterable
 from api.models import Course, CourseSkill
 
 
-class CssClasses:
-    PAGE_NUMBER = "css-11d41ak"
-    PROJECTS = "css-1g1tbr5"
-    FIRST_PROJECT = "css-1msstcr"
-    COURSE_CONTAINER = "css-13o7eu2"
-    SINGULAR_COURSE_CONTAINER = "css-1a9bgoh"
-    COURSE_TITLE = "css-1jlkav3"
-    SINGULAR_COURSE_TITLE = "css-vl0zfv"
-    COURSE_DESCRIPTION = "css-1hhvpuc"
-    MULTIPLE_COURSE_DIV = "css-1fmx7jm"
-    SINGULAR_COURSE_DESCRIPTION = "css-8kqdt8"
-    LESSON_TITLE = "css-22ztlu"
-    LESSON_DESCRIPTION = "css-1c479hg"
-    BUTTON = "css-k06ye8"
-    PRICE = "css-yv94dx"
-    LAST_UPDATED_ELEMENT = "p.chakra-text.css-1vs1lpm"
-    RATING_ELEMENT = (
-        "//div[contains(@class, 'css-1mpg011')]//div[contains(@aria-label, 'Rated')]"
+SELECTOR_TIMEOUT = 2.5
+
+
+class Selectors:
+    PAGE_NUMBER = (
+        "section > *:last-child > *:last-child > *:last-child > *:nth-last-child(2)"
     )
+    PROJECTS = "article a"
+    SINGLE_COURSE_LEGACY_TITLE = "h1"
+    SINGLE_COURSE_LEGACY_CARDS = "article"
+    SINGLE_COURSE_LEGACY_PRICE = "main > div:nth-child(2) > div:last-child > div > div:last-child > div:first-of-type"
+    SINGLE_COURSE_MODERN_PRICE = "main > div:nth-child(2) > div:nth-child(2) > div:nth-child(2) div:nth-child(2) > div:nth-child(2)"
+    SINGLE_COURSE_LEGACY_LAST_UPDATED = "main section[data-testid='program-metadata-section'] > div > div > div:first-child span:last-child"
+    MULTIPLE_COURSE_MODERN_LAST_UPDATED = "ul.chakra-card > li:last-child"
+    MULTIPLE_COURSE_MODERN_TITLE = (
+        "main .chakra-accordion__button > span > span:last-child"
+    )
+    MULTIPLE_COURSE_MODERN_ACCORDION_BUTTON = "main .chakra-accordion__button"
+    MULTIPLE_COURSE_LEGACY_TITLE = "header h3"
+    MULTIPLE_COURSE_LEGACY_CARDS = ".swiper-wrapper"
+    MULTIPLE_COURSE_MODERN_RATING = "main ul b"
+    MULTIPLE_COURSE_MODERN_LISTS = ".chakra-accordion__item ol"
 
 
 logger = logging.getLogger(__name__)
 SOURCE = "Udacity"
 
-# <----------Finding the page number------------>
-
 
 def _get_max_page(driver: WebDriver) -> int:
-    return max(
-        [
-            int(p.text)
-            for p in driver.find_elements(By.CLASS_NAME, CssClasses.PAGE_NUMBER)
-            if p.text.isdigit()
-        ]
+    return int(
+        WebDriverWait(driver, SELECTOR_TIMEOUT)
+        .until(EC.presence_of_element_located((By.CSS_SELECTOR, Selectors.PAGE_NUMBER)))
+        .text
     )
-
-
-def _is_multiple_course(driver: WebDriver) -> bool:
-    courses_divs = driver.find_elements(By.CLASS_NAME, CssClasses.MULTIPLE_COURSE_DIV)
-    found = False
-    for course_div in courses_divs:
-        header = course_div.find_elements(By.TAG_NAME, "header")
-
-        if len(header) > 0:
-            found = True
-            break
-
-    return found
-
-
-def _get_course_containers(
-    driver: WebDriver, multiple_course: bool
-) -> List[WebElement]:
-    if multiple_course:
-        try:
-            button = WebDriverWait(driver, 5).until(
-                EC.presence_of_element_located((By.CLASS_NAME, CssClasses.BUTTON))
-            )
-
-            if button:
-                driver.execute_script("arguments[0].click();", button)
-                time.sleep(2)  # Allow time for new courses to load
-        except:
-            pass
-        finally:
-            course_containers = WebDriverWait(driver, 10).until(
-                EC.presence_of_all_elements_located(
-                    (By.CLASS_NAME, CssClasses.COURSE_CONTAINER)
-                ),
-            )
-            return [
-                course_container
-                for course_container in course_containers
-                if not any(
-                    keyword
-                    in course_container.find_element(
-                        By.CLASS_NAME, CssClasses.COURSE_TITLE
-                    ).text.lower()
-                    for keyword in ["welcome", "congratulations"]
-                )
-            ]
-    else:
-        return WebDriverWait(driver, 10).until(
-            EC.presence_of_all_elements_located(
-                (By.CLASS_NAME, CssClasses.SINGULAR_COURSE_CONTAINER)
-            )
-        )
 
 
 def _get_project_urls(driver: WebDriver) -> List[str]:
     return [
-        project_a.get_attribute("href")
-        for project_a in WebDriverWait(driver, 10).until(
+        project.get_attribute("href")
+        for project in WebDriverWait(driver, SELECTOR_TIMEOUT).until(
             EC.presence_of_all_elements_located(
                 (
                     By.CSS_SELECTOR,
-                    f".{CssClasses.FIRST_PROJECT}, .{CssClasses.PROJECTS}",
+                    Selectors.PROJECTS,
                 )
             )
         )
     ]
 
 
-def _get_title_description(
-    driver: WebDriver, multiple_course: bool, course_container: WebElement
-) -> Tuple[WebElement, WebElement]:
-    if multiple_course:
-        title = course_container.find_element(By.CLASS_NAME, CssClasses.COURSE_TITLE)
-
-        description = course_container.find_element(
-            By.CLASS_NAME, CssClasses.COURSE_DESCRIPTION
-        )
-    else:
-        title = driver.find_element(By.CLASS_NAME, CssClasses.SINGULAR_COURSE_TITLE)
-
-        description = driver.find_element(
-            By.CLASS_NAME, CssClasses.SINGULAR_COURSE_DESCRIPTION
-        )
-
-    return title, description
+def _is_multiple_course(driver: WebDriver) -> bool:
+    html_content = driver.find_element(By.TAG_NAME, "html").text.lower()
+    return (
+        "program outline" in html_content or "courses in this program" in html_content
+    )
 
 
 def _get_rating(driver: WebDriver) -> float | None:
     try:
-        rating_element = driver.find_element(
-            By.XPATH,
-            CssClasses.RATING_ELEMENT,
-        )
-        return (
-            float(
-                re.search(
-                    r"(\d+\.\d+)", rating_element.get_attribute("aria-label")
-                ).group(1)
+        return float(
+            WebDriverWait(driver, SELECTOR_TIMEOUT)
+            .until(
+                EC.presence_of_element_located(
+                    (By.CSS_SELECTOR, Selectors.MULTIPLE_COURSE_MODERN_RATING)
+                )
             )
-            * 2
+            .text
         )
-    except:
+    except Exception:
         return None
 
 
-def _get_price(driver: WebDriver, course_containers: List[WebElement]) -> float | None:
-    try:
-        price_text = driver.find_element(By.CLASS_NAME, CssClasses.PRICE).text
-        return float(re.search(r"\d+", price_text).group()) / len(course_containers)
-    except:
-        return None
+def _get_price(driver: WebDriver) -> float | None:
+    selectors = [
+        Selectors.SINGLE_COURSE_MODERN_PRICE,
+        Selectors.SINGLE_COURSE_LEGACY_PRICE,
+    ]
 
-
-def _get_last_updated_at(driver: WebDriver) -> datetime | None:
-    last_updated_elements = driver.find_elements(
-        By.CSS_SELECTOR, CssClasses.LAST_UPDATED_ELEMENT
-    )
-
-    for last_updated_element in last_updated_elements:
-        if "last updated" in last_updated_element.text.lower():
-            return datetime.strptime(
-                last_updated_element.text.lower().split("last updated ")[1].strip(),
-                "%B %d, %Y",
+    for selector in selectors:
+        try:
+            element = WebDriverWait(driver, SELECTOR_TIMEOUT * 10).until(
+                EC.presence_of_element_located((By.CSS_SELECTOR, selector))
             )
+            print(element.text)
+            match = re.search(r"\d+", element.text)
+            if match:
+                return float(match.group())
+        except Exception:
+            continue
 
     return None
+
+
+def _get_last_updated(driver: WebDriver) -> datetime | None:
+    selectors = [
+        Selectors.MULTIPLE_COURSE_MODERN_LAST_UPDATED,
+        Selectors.SINGLE_COURSE_LEGACY_LAST_UPDATED,
+    ]
+
+    for selector in selectors:
+        try:
+            return datetime.strptime(
+                WebDriverWait(driver, SELECTOR_TIMEOUT * 3)
+                .until(EC.presence_of_element_located((By.CSS_SELECTOR, selector)))
+                .text.lower()
+                .replace("updated:", "")
+                .strip(),
+                "%B %d, %Y",
+            )
+        except Exception:
+            continue
+
+    return None
+
+
+def _get_title_single_course(driver: WebDriver) -> str:
+    return (
+        WebDriverWait(driver, SELECTOR_TIMEOUT)
+        .until(
+            EC.presence_of_element_located(
+                (By.CSS_SELECTOR, Selectors.SINGLE_COURSE_LEGACY_TITLE)
+            )
+        )
+        .text.strip()
+    )
+
+
+def _get_description_single_course(driver: WebDriver) -> str:
+    return "\n".join(
+        [
+            article.text
+            for article in WebDriverWait(driver, SELECTOR_TIMEOUT).until(
+                EC.presence_of_all_elements_located(
+                    (By.CSS_SELECTOR, Selectors.SINGLE_COURSE_LEGACY_CARDS)
+                )
+            )
+            if "project" not in article.text.lower()
+        ]
+    )
+
+
+def _get_titles_multiple_courses(driver: WebDriver) -> List[str]:
+    selectors = [
+        Selectors.MULTIPLE_COURSE_LEGACY_TITLE,
+        Selectors.MULTIPLE_COURSE_MODERN_TITLE,
+    ]
+
+    for selector in selectors:
+        try:
+            return [
+                title.text.strip()
+                for title in WebDriverWait(driver, SELECTOR_TIMEOUT).until(
+                    EC.presence_of_all_elements_located((By.CSS_SELECTOR, selector))
+                )
+            ]
+        except Exception:
+            continue
+
+    return []
+
+
+def _get_descriptions_multiple_courses(driver: WebDriver) -> List[str]:
+    try:
+        buttons = WebDriverWait(driver, SELECTOR_TIMEOUT).until(
+            EC.presence_of_all_elements_located(
+                (By.CSS_SELECTOR, Selectors.MULTIPLE_COURSE_MODERN_ACCORDION_BUTTON)
+            )
+        )
+
+        # CLick the accordion, buttons and wait for the content to load
+        for button in buttons:
+            driver.execute_script("arguments[0].click();", button)
+            time.sleep(SELECTOR_TIMEOUT / 3)
+
+        time.sleep(SELECTOR_TIMEOUT)
+
+        return [
+            lst.text
+            for lst in WebDriverWait(driver, SELECTOR_TIMEOUT).until(
+                EC.presence_of_all_elements_located(
+                    (By.CSS_SELECTOR, Selectors.MULTIPLE_COURSE_MODERN_LISTS)
+                )
+            )
+        ]
+    except Exception:
+        return [
+            card.text
+            for card in WebDriverWait(driver, SELECTOR_TIMEOUT).until(
+                EC.presence_of_all_elements_located(
+                    (By.CSS_SELECTOR, Selectors.MULTIPLE_COURSE_LEGACY_CARDS)
+                )
+            )[:-1]
+            if "project" not in card.text.lower()
+        ]
 
 
 def get_courses():
     driver = webdriver.Remote(settings.CONFIG["SELENIUM_URL"], options=Options())
     atexit.register(driver.quit)
 
-    # I sort by recently updated so I can get the new results easier every time I run it
     driver.get("https://www.udacity.com/catalog?sort=recently-updated")
 
     max_page = _get_max_page(driver)
-
+    time.sleep(SELECTOR_TIMEOUT)
     logger.info(f"Starting to fetch courses from {max_page} pages.")
 
     for page in range(1, max_page + 1):
@@ -208,38 +264,41 @@ def get_courses():
                 driver.get(project_url)
 
                 multiple_course = _is_multiple_course(driver)
-                course_containers = _get_course_containers(driver, multiple_course)
+                titles = (
+                    [_get_title_single_course(driver)]
+                    if not multiple_course
+                    else _get_titles_multiple_courses(driver)
+                )
+                descriptions = (
+                    [_get_description_single_course(driver)]
+                    if not multiple_course
+                    else _get_descriptions_multiple_courses(driver)
+                )
+                price = _get_price(driver)
+                rating = _get_rating(driver)
+                last_updated = _get_last_updated(driver)
 
-                for course_container in course_containers:
-                    title, description = _get_title_description(
-                        driver, multiple_course, course_container
-                    )
-                    lesson_titles = course_container.find_elements(
-                        By.CLASS_NAME, CssClasses.LESSON_TITLE
-                    )
-                    lesson_descriptions = course_container.find_elements(
-                        By.CLASS_NAME, CssClasses.LESSON_DESCRIPTION
-                    )
+                print(
+                    f"{project_url=} {multiple_course=}, {titles=}, {descriptions=}, {price=}, {rating=}, {last_updated=}"
+                )
+
+                input("Press Enter to continue...")
+
+                for i in range(len(titles)):
+                    title = titles[i]
+                    if "welcome" in title.lower():
+                        continue
 
                     courses.append(
                         Course(
-                            title=title.text,
-                            description=description.text
-                            + " ".join(
-                                [
-                                    lesson_titles[i].text
-                                    + "\n"
-                                    + lesson_descriptions[i].text
-                                    + "\n"
-                                    for i in range(len(lesson_titles) - 1)
-                                ]
-                            ),
-                            rating=_get_rating(driver),
-                            price=_get_price(driver, course_containers),
-                            last_updated=_get_last_updated_at(driver),
+                            title=title,
+                            description=descriptions[i],
+                            rating=rating,
+                            price=price / len(titles) if price else None,
+                            last_updated=last_updated,
                             url=project_url,
                             source=SOURCE,
-                            source_id=f"{project_url}_{title.text.lower().strip().replace(" ", "_")}",
+                            source_id=f"{project_url}_{title.lower().strip().replace(' ', '_')}",
                         )
                     )
 
@@ -283,8 +342,8 @@ def get_courses():
 
         except Exception as e:
             logger.error(
-                f"Sleeping for 10 minutes because of excpetion (most likely network issue) \n\n Exception: {e} \n\n",
+                f"Sleeping for 5 minutes because of exception (most likely network issue) \n\n Exception: {e} \n\n",
                 exc_info=True,
             )
 
-            time.sleep(60 * 10)
+            time.sleep(60 * 5)

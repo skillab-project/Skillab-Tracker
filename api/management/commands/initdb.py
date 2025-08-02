@@ -50,7 +50,9 @@ class Command(BaseCommand):
             insert_occupations()
 
         self.create_schedule(
-            "Udacity from Selenium", "api.tasks.udacity.get_courses", Schedule.WEEKLY
+            "Europass from Europass API",
+            "api.tasks.europass.insert_courses",
+            Schedule.WEEKLY,
         )
         self.create_schedule(
             "ArXiv from Kaggle", "api.tasks.arxiv.get_arxiv_papers", Schedule.MONTHLY
