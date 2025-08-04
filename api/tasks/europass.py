@@ -107,7 +107,6 @@ def _get_course_from_uri(uri: str) -> Course | None:
 
 
 def insert_courses():
-    Course.objects.filter(source=SOURCE).delete()
     logger.info("Starting to insert Europass courses...")
 
     for eqf_level in range(1, 9):
@@ -121,7 +120,7 @@ def insert_courses():
             # all subsequent batches will also be in the database.
             if (
                 len(batch_uris)
-                == Course.objects.filter(
+                == Course._base_manager.filter(
                     source=SOURCE, source_id__in=batch_uris
                 ).count()
             ):
