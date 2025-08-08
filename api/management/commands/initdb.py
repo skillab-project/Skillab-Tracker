@@ -79,9 +79,6 @@ class Command(BaseCommand):
             "StackExchange using api", "api.tasks.stack.get_profiles", Schedule.DAILY
         )
         self.create_schedule(
-            "Udemy using api", "api.tasks.udemy.get_almost_all_courses", Schedule.WEEKLY
-        )
-        self.create_schedule(
             "Kariera using scraper", "api.tasks.kariera.insert_jobs", Schedule.WEEKLY
         )
         self.create_schedule(
