@@ -1,3 +1,9 @@
+"""
+From now on, ILO is protected by CloudFlare, this mean we can't scrape their website anymore easily.
+So this script is marked as 'legacy'.
+Tried to pass bot detection via selenium, it still won't work.
+"""
+
 from typing import Tuple, Dict, List
 from datetime import datetime, date
 import logging

@@ -26,8 +26,10 @@ def insert_jobs():
     site_url = requests.get(f"{BASE_URL}/lediga-jobb?order_by=date_posted")
     soup = BeautifulSoup(site_url.text, "html.parser")
 
-    pagination_links = soup.find_all("a", class_="ds-pagination__link")
-    max_page = int((pagination_links[-2].get("aria-label", "")).split()[-1])
+    max_page_href = soup.select(
+        "a.ds-pagination__link:not(.ds-pagination__link--next)"
+    )[-1].get("href")
+    max_page = int(max_page_href.split("=")[-1])
 
     for page in range(1, max_page + 1):
 

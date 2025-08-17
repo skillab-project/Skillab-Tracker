@@ -14,7 +14,7 @@ class CopyAndFastQuerySet(FastCountQuerySet, CopyQuerySet):
     pass
 
 
-class CopyAndFastCountManager(FastCountManager):
+class CopyAndFastCountManager(FastCountManager, CopyManager):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 

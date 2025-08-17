@@ -73,10 +73,7 @@ class Command(BaseCommand):
             Schedule.MONTHLY,
         )
         self.create_schedule(
-            "ILO from scraper", "api.tasks.ilo.get_publications", Schedule.WEEKLY
-        )
-        self.create_schedule(
-            "StackExchange using api", "api.tasks.stack.get_profiles", Schedule.DAILY
+            "StackExchange using api", "api.tasks.stack_api.get_profiles", Schedule.DAILY
         )
         self.create_schedule(
             "Kariera using scraper", "api.tasks.kariera.insert_jobs", Schedule.WEEKLY

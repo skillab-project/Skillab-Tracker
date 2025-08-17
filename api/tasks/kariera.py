@@ -125,9 +125,8 @@ def insert_jobs():
         site_url = requests.get(f"{base_url}/en/jobs?page=0&limit=100")
         soup = BeautifulSoup(site_url.text, "html.parser")
 
-        max_page = int(
-            soup.select_one(".ant-pagination li:nth-last-child(3)").get_text()
-        )
+        # Select the last pagination item directly using the :last-child CSS pseudo-class
+        max_page = int(soup.select(".ant-pagination-item")[-1].get_text())
 
         # Fetch all jobs of a page
         for page in range(max_page):

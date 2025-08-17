@@ -1,3 +1,9 @@
+"""
+Currently this script lacks maintenance. If ran, it crashes with some selector not found error.
+Probably because of changes in the StackExchange website layout or Bot Detection mechanisms.
+It isn't actively in use right now, but might be maintainable.
+"""
+
 from typing import Callable
 from io import StringIO
 import logging

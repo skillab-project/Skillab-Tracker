@@ -2,6 +2,7 @@ from typing import List
 import itertools
 import logging
 import json
+import time
 import re
 
 from stackapi import StackAPI
@@ -54,7 +55,14 @@ class StackAPIWrapper(StackAPI):
         super().__init__(*args, **kwargs)
 
     def fetch(self, *args, **kwargs):
-        res = super().fetch(*args, **kwargs)
+        try:
+            res = super().fetch(*args, **kwargs)
+        except Exception as e:
+            logger.error(
+                f"Error fetching data from StackAPI: {e}. Trying again in 5 minutes"
+            )
+            time.sleep(5 * 60)
+            return self.fetch(*args, **kwargs)
 
         if res["quota_remaining"] == 0:
             logger.info(
@@ -95,7 +103,7 @@ def get_profiles():
     * Most of the time is spent on the networking, although on my computer running on CPU it takes around 6m for 1000 profiles. This depends a lot on the network speed.
     """
 
-    logger.info("Getting profiles from StackExchange [legacy].")
+    logger.info("Getting profiles from StackExchange [API].")
 
     with open("api/tasks/data/stack.json", "r") as f:
         data = json.load(f)
