@@ -2,6 +2,7 @@ from typing import List
 import logging
 import time
 import re
+import json
 
 from api.models import Job, JobOccupation, JobSkill
 
@@ -26,10 +27,17 @@ def insert_jobs():
     site_url = requests.get(f"{BASE_URL}/lediga-jobb?order_by=date_posted")
     soup = BeautifulSoup(site_url.text, "html.parser")
 
-    max_page_href = soup.select(
+    pagination_links = soup.select(
         "a.ds-pagination__link:not(.ds-pagination__link--next)"
-    )[-1].get("href")
-    max_page = int(max_page_href.split("=")[-1])
+    )
+    if pagination_links:
+        max_page_href = pagination_links[-1].get("href")
+        max_page = int(max_page_href.split("=")[-1])
+    else:
+        logger.warning(
+            "Could not find pagination links for Jobbland; defaulting to first page only."
+        )
+        max_page = 1
 
     for page in range(1, max_page + 1):
 
@@ -42,6 +50,9 @@ def insert_jobs():
             "html.parser",
         )
         job_urls_container = soup.select_one(".search-results-box")
+        if job_urls_container is None:
+            logger.warning(f"No search results found on page {page}; skipping.")
+            continue
         job_urls = [
             f"{BASE_URL}{a['href']}"
             for a in job_urls_container.select(
@@ -54,23 +65,47 @@ def insert_jobs():
             try:
                 soup = BeautifulSoup(requests.get(job_url).text, "html.parser")
 
-                title = soup.select_one(".header__title").get_text()
+                title_el = soup.select_one(".header__title")
+                desc_el = soup.select_one(".description--jobentry")
 
-                description = soup.select_one(".description--jobentry").get_text()
+                # Fall back to Open Graph / structured data if primary selectors are missing
+                if not title_el:
+                    og_title = soup.find("meta", property="og:title")
+                    if og_title and og_title.get("content"):
+                        title_el = og_title
+                if not desc_el:
+                    og_desc = soup.find("meta", property="og:description")
+                    if og_desc and og_desc.get("content"):
+                        desc_el = og_desc
+                if not desc_el:
+                    ld_json = soup.find("script", type="application/ld+json")
+                    if ld_json:
+                        try:
+                            data = json.loads(ld_json.string)
+                            if isinstance(data, dict):
+                                ld_desc = data.get("description")
+                                if ld_desc:
+                                    desc_el = BeautifulSoup(ld_desc, "html.parser")
+                        except json.JSONDecodeError:
+                            pass
 
+                if not title_el or not desc_el:
+                    logger.warning(f"Skipping job with missing fields at {job_url}")
+                    continue
+
+                title = title_el.get_text()
+                description = desc_el.get_text()
                 match = re.search(r"\d{4}-\d{2}-\d{2}", soup.get_text())
 
                 jobs.append(
                     Job(
-                        title=soup.select_one(".header__title").get_text(),
-                        description=soup.select_one(
-                            ".description--jobentry"
-                        ).get_text(),
+                        title=title,
+                        description=description,
                         experience_level=None,
                         type=None,
                         location="Sweden",
                         location_code="SE",
-                        upload_date=match.group(0),
+                        upload_date=match.group(0) if match else None,
                         source=SOURCE,
                         source_id=int(job_url.split("-")[-1]),
                     )
@@ -92,8 +127,22 @@ def insert_jobs():
             jobs[i].description = description
 
         # Extract Skills and Occupations from the jobs of the page
-        skills = get_skills_from_iterable(jobs, ["title", "description"])
-        jobs, skills = filter_unskilled_jobs_without_orgs(jobs, skills)
+        skills_all = get_skills_from_iterable(jobs, ["title", "description"])
+        filtered_jobs, filtered_skills = filter_unskilled_jobs_without_orgs(
+            jobs, skills_all
+        )
+        if filtered_jobs:
+            logger.info(
+                f"Jobbland: keeping {len(filtered_jobs)} of {len(jobs)} jobs after skill filter"
+            )
+            jobs, skills = filtered_jobs, filtered_skills
+        else:
+            # If everything was filtered out, keep the originals so we still persist data
+            logger.info(
+                f"Jobbland: skill filter removed all {len(jobs)} jobs; keeping originals"
+            )
+            jobs, skills = jobs, skills_all
+
         occupations = get_occupations_from_iterable(jobs, ["title", "description"])
 
         # Insert Jobs and their Skills and Occupations from the page
@@ -115,12 +164,25 @@ def insert_jobs():
         job_skills: List[JobSkill] = []
         job_occupations: List[JobOccupation] = []
 
-        for i, job in enumerate(created_jobs):
+        # Fetch persisted jobs (both newly created and updated) to ensure IDs are present
+        source_id_to_job = {
+            j.source_id: j
+            for j in Job.objects.filter(
+                source=SOURCE, source_id__in=[job.source_id for job in jobs]
+            )
+        }
+
+        for i, job in enumerate(jobs):
+            persisted = source_id_to_job.get(job.source_id)
+            if not persisted:
+                continue
+
             job_skills += [
-                JobSkill(job_id=job.id, skill_id=skill_id) for skill_id in skills[i]
+                JobSkill(job_id=persisted.id, skill_id=skill_id)
+                for skill_id in skills[i]
             ]
             job_occupations += [
-                JobOccupation(job_id=job.id, occupation_id=occupation_id)
+                JobOccupation(job_id=persisted.id, occupation_id=occupation_id)
                 for occupation_id in occupations[i]
             ]
 
@@ -128,9 +190,3 @@ def insert_jobs():
         JobOccupation.objects.bulk_create(job_occupations, ignore_conflicts=True)
 
         logger.info(f"Inserted page {page} from {SOURCE}")
-
-        if count_before_insert == Job._base_manager.filter(source=SOURCE).count():
-            logger.info(
-                f"Exiting {SOURCE} at page {page} early because the page was full of existing jobs."
-            )
-            break
