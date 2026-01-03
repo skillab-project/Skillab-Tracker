@@ -83,7 +83,7 @@ def parse_upload_date(upload_date: str) -> datetime.date:
 
 def get_organization(relative_org_url: str, base_url: str, source: str) -> Organization:
     url = f"{base_url}{relative_org_url}"
-    soup = BeautifulSoup(requests.get(url).text, "html.parser")
+    soup = BeautifulSoup(requests.get(url, timeout=30).text, "html.parser")
 
     site = soup.select_one("[data-testid='company-website-visit-link']")
     name_element = soup.select_one(".JobCompanyName_name__V9AaS")
@@ -104,6 +104,9 @@ def get_organization(relative_org_url: str, base_url: str, source: str) -> Organ
     else:
         desc = ""
 
+    # Keep the slug part of the URL as source_id (may be non-numeric)
+    org_source_id = url.rstrip("/").split("/")[-1].split("?")[0]
+
     return Organization(
         name="" if name_element is None else name_element.get_text(),
         description=desc,
@@ -113,7 +116,7 @@ def get_organization(relative_org_url: str, base_url: str, source: str) -> Organ
         postcode=None,
         street=None,
         source=source,
-        source_id=int(url.split("/")[-1]),
+        source_id=org_source_id,
     )
 
 
@@ -122,15 +125,17 @@ def insert_jobs():
         logger.info(f"Inserting jobs and organizations from {base_url}.")
 
         source = base_url.split("//")[-1]
-        site_url = requests.get(f"{base_url}/en/jobs?page=0&limit=100")
+        site_url = requests.get(f"{base_url}/en/jobs?page=0&limit=100", timeout=30)
         soup = BeautifulSoup(site_url.text, "html.parser")
 
         # Select the last pagination item directly using the :last-child CSS pseudo-class
         max_page = int(soup.select(".ant-pagination-item")[-1].get_text())
+        logger.info(f"Kariera: max_page for {base_url} is {max_page}")
 
         # Fetch all jobs of a page
         for page in range(max_page):
-            site_url = requests.get(f"{base_url}/en/jobs?page={page}&limit=100")
+            logger.info(f"Kariera: processing page {page + 1}/{max_page} for {base_url}")
+            site_url = requests.get(f"{base_url}/en/jobs?page={page}&limit=100", timeout=30)
             soup = BeautifulSoup(site_url.text, "html.parser")
             job_urls = [
                 f"{base_url}{a['href']}"
@@ -142,7 +147,7 @@ def insert_jobs():
 
             for job_url in job_urls:
                 try:
-                    soup = BeautifulSoup(requests.get(job_url).text, "html.parser")
+                    soup = BeautifulSoup(requests.get(job_url, timeout=30).text, "html.parser")
 
                     relative_org_url = soup.select_one(
                         ".JobCompanyName_name__V9AaS"
@@ -191,21 +196,27 @@ def insert_jobs():
                     time.sleep(60 * 2)
 
             # Translate texts in batch
-            texts = translate_texts_fast(
-                [
-                    text
-                    for i in range(len(jobs))
-                    for text in [
-                        jobs[i].title,
-                        jobs[i].description,
-                        *(
-                            (organizations[i].name, organizations[i].description)
-                            if organizations[i] is not None
-                            else ("", "")
-                        ),
-                    ]
+            raw_texts = [
+                text
+                for i in range(len(jobs))
+                for text in [
+                    jobs[i].title,
+                    jobs[i].description,
+                    *(
+                        (organizations[i].name, organizations[i].description)
+                        if organizations[i] is not None
+                        else ("", "")
+                    ),
                 ]
-            )
+            ]
+
+            try:
+                texts = translate_texts_fast(raw_texts)
+            except Exception as e:
+                logger.warning(
+                    "Kariera: translation failed, using original texts. Error: %s", e
+                )
+                texts = raw_texts
 
             for i, (
                 job_title,
@@ -218,6 +229,8 @@ def insert_jobs():
                 if organizations[i] is not None:
                     organizations[i].name = organization_title
                     organizations[i].description = organization_description
+
+            logger.info(f"Kariera: finished page {page + 1}/{max_page} for {base_url}")
 
             # Extract Skills and Occupations from the jobs and organizations
             job_skills = get_skills_from_iterable(jobs, ["title", "description"])
@@ -290,16 +303,28 @@ def insert_jobs():
                 unique_fields=["source", "source_id"],
             )
 
+            # Fetch persisted jobs (created or updated) to ensure we have IDs
+            source_id_to_job = {
+                j.source_id: j
+                for j in Job.objects.filter(
+                    source=source, source_id__in=[job.source_id for job in jobs]
+                )
+            }
+
             job_skill_objects: List[JobSkill] = []
             job_occupation_objects: List[JobOccupation] = []
 
-            for i, job in enumerate(created_jobs):
+            for i, job in enumerate(jobs):
+                persisted = source_id_to_job.get(job.source_id)
+                if not persisted:
+                    continue
+
                 job_skill_objects += [
-                    JobSkill(job_id=job.id, skill_id=skill_id)
+                    JobSkill(job_id=persisted.id, skill_id=skill_id)
                     for skill_id in job_skills[i]
                 ]
                 job_occupation_objects += [
-                    JobOccupation(job_id=job.id, occupation_id=occupation_id)
+                    JobOccupation(job_id=persisted.id, occupation_id=occupation_id)
                     for occupation_id in job_occupations[i]
                 ]
 
@@ -309,9 +334,3 @@ def insert_jobs():
             )
 
             logger.info(f"Inserted page {page} from {base_url}")
-
-            if count_before_insert == Job._base_manager.filter(source=source).count():
-                logger.info(
-                    f"Exiting {base_url} at page {page} early because an existing job was found at the database."
-                )
-                break
