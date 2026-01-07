@@ -250,7 +250,12 @@ def url_to_text(url: Union[str, None], max_words=300) -> str:
     if not url:
         return ""
 
-    res = req.get(url)
+    try:
+        res = req.get(url, timeout=30)
+    except Exception:
+        return ""
+    if not res.ok:
+        return ""
 
     if "pdf" in url.lower():
         mem_pdf = BytesIO(res.content)
@@ -268,8 +273,14 @@ def url_to_text(url: Union[str, None], max_words=300) -> str:
     # Processing more than 10k words takes a lot of memory, we still get around 20 pages.
     words = text.split()[:10_000]
     text = " ".join(words)
+    if not text:
+        return ""
 
-    return summarize(text, words=max_words)
+    try:
+        summary = summarize(text, words=max_words)
+    except Exception:
+        summary = ""
+    return summary.strip() or text
 
 
 def translate_texts(texts: List[str]) -> List[str]:
