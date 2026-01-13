@@ -117,11 +117,12 @@ Q_CLUSTER = {
     "retry": 259200 + 1,  # Retry after 3 days (although we only have 1 attempt)
     "label": "Tasks",
     "orm": "default",
+    "log_level": "INFO",
 }
 
 LOGGING = {
     "version": 1,
-    "disable_existing_loggers": True,
+    "disable_existing_loggers": False,
     "formatters": {
         "verbose": {
             "format": "{levelname} {asctime} {module} {message}",
@@ -149,7 +150,7 @@ LOGGING = {
     },
     "loggers": {
         "api.tasks": {
-            "handlers": ["tasks"],
+            "handlers": ["tasks", "console"],
             "level": "INFO",
             "propagate": False,
         },
@@ -158,6 +159,12 @@ LOGGING = {
             "level": "INFO",
             "propagate": False,
         },
+        "django_q": {
+            "handlers": ["tasks", "console"],
+            "level": "INFO",
+            "propagate": False,
+        },
+        
     },
 }
 
