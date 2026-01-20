@@ -89,12 +89,19 @@ def insert_jobs():
                         except json.JSONDecodeError:
                             pass
 
-                if not title_el or not desc_el:
+                def extract_text(element):
+                    if not element:
+                        return ""
+                    if getattr(element, "name", "").lower() == "meta":
+                        return (element.get("content") or "").strip()
+                    return element.get_text(strip=True)
+
+                title = extract_text(title_el)
+                description = extract_text(desc_el)
+
+                if not title or not description:
                     logger.warning(f"Skipping job with missing fields at {job_url}")
                     continue
-
-                title = title_el.get_text()
-                description = desc_el.get_text()
                 match = re.search(r"\d{4}-\d{2}-\d{2}", soup.get_text())
 
                 jobs.append(
@@ -118,9 +125,14 @@ def insert_jobs():
                 time.sleep(60 * 2)
 
         # Translate texts in batch
-        texts = translate_texts_fast(
-            [text for job in jobs for text in [job.title, job.description]]
-        )
+        raw_texts = [text for job in jobs for text in [job.title, job.description]]
+        try:
+            texts = translate_texts_fast(raw_texts)
+        except Exception as e:
+            logger.warning(
+                "Jobbland: translation failed, using original texts. Error: %s", e
+            )
+            texts = raw_texts
 
         for i, (title, description) in enumerate(list(zip(texts[::2], texts[1::2]))):
             jobs[i].title = title
