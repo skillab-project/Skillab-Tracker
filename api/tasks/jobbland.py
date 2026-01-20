@@ -125,9 +125,14 @@ def insert_jobs():
                 time.sleep(60 * 2)
 
         # Translate texts in batch
-        texts = translate_texts_fast(
-            [text for job in jobs for text in [job.title, job.description]]
-        )
+        raw_texts = [text for job in jobs for text in [job.title, job.description]]
+        try:
+            texts = translate_texts_fast(raw_texts)
+        except Exception as e:
+            logger.warning(
+                "Jobbland: translation failed, using original texts. Error: %s", e
+            )
+            texts = raw_texts
 
         for i, (title, description) in enumerate(list(zip(texts[::2], texts[1::2]))):
             jobs[i].title = title
