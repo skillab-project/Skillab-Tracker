@@ -210,3 +210,44 @@ def get_law_publications(request, filters: LawPublicationFilter = Form(...)):
 @router.get("law-publications/sources", tags=["LawPublication"], response=List[str])
 def get_law_publication_sources(request):
     return LawPublication.objects.values_list("source", flat=True).distinct()
+
+
+
+
+
+
+# ---------------------- Descriptive ----------------------
+@router.get("descriptive/skills", tags=["Descriptive"], response=List[dict])
+def get_descriptive_skills(request, limit: int = 100):
+    """
+    Returns descriptive statistics for skills — number of appearances of each skill
+    in jobs, profiles, courses, and law policies.
+    Optional query param:
+        ?limit=100  -> number of skills to include
+    """
+
+    results = []
+    skills = EscoSkill.objects.all()[:limit]
+
+    for skill in skills:
+        job_count = Job.objects.filter(skills__skill_id=skill.id).count()
+        profile_count = Profile.objects.filter(skills__skill_id=skill.id).count()
+        course_count = Course.objects.filter(skills__skill_id=skill.id).count()
+        policy_count = LawPolicy.objects.filter(skills__skill_id=skill.id).count()
+        total = job_count + profile_count + course_count + policy_count
+
+        if total > 0:
+            results.append({
+                "Var1": skill.id,
+                "label": skill.label,
+                "Freq": total,
+                "jobs": job_count,
+                "profiles": profile_count,
+                "courses": course_count,
+                "policies": policy_count,
+            })
+
+    results.sort(key=lambda x: x["Freq"], reverse=True)
+    return results
+
+
