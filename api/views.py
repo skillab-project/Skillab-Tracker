@@ -210,3 +210,136 @@ def get_law_publications(request, filters: LawPublicationFilter = Form(...)):
 @router.get("law-publications/sources", tags=["LawPublication"], response=List[str])
 def get_law_publication_sources(request):
     return LawPublication.objects.values_list("source", flat=True).distinct()
+
+
+
+
+
+
+# ---------------------- DescriptiveAnalytics ----------------------
+@router.get("descriptive-analytics/all-the-skills", tags=["DescriptiveAnalytics"], response=List[dict])
+def get_descriptive_analytics_for_all_the_skills(request, limit: int = 100):
+    """
+    Returns descriptive analytics for skills — number of appearances of each skill
+    in jobs, profiles, courses, and law policies.
+    Optional query param:
+        ?limit=100  -> number of skills to include
+    """
+
+    results = []
+    skills = EscoSkill.objects.all()[:limit]
+
+    for skill in skills:
+        job_count = Job.objects.filter(skills__skill_id=skill.id).count()
+        profile_count = Profile.objects.filter(skills__skill_id=skill.id).count()
+        course_count = Course.objects.filter(skills__skill_id=skill.id).count()
+        policy_count = LawPolicy.objects.filter(skills__skill_id=skill.id).count()
+        total = job_count + profile_count + course_count + policy_count
+
+        if total > 0:
+            results.append({
+                "Var1": skill.id,
+                "label": skill.label,
+                "Freq": total,
+                "jobs": job_count,
+                "profiles": profile_count,
+                "courses": course_count,
+                "policies": policy_count,
+            })
+
+    results.sort(key=lambda x: x["Freq"], reverse=True)
+    return results
+
+
+@router.get("descriptive-analytics/jobs", tags=["DescriptiveAnalytics"], response=List[dict])
+def get_descriptive_analytics_for_jobs(request, limit: int = 100):
+    """
+    Get descriptive analytics for the skills of the jobs — number of appearances of each skill.
+    Optional query param:
+        ?limit=100  -> number of skills to include
+    """
+    results = []
+    skills = EscoSkill.objects.all()[:limit]
+
+    for skill in skills:
+        job_count = Job.objects.filter(skills__skill_id=skill.id).count()
+        if job_count > 0:
+            results.append({
+                "Var1": skill.id,
+                "label": skill.label,
+                "Freq": job_count,
+            })
+
+    results.sort(key=lambda x: x["Freq"], reverse=True)
+    return results
+
+
+@router.get("descriptive-analytics/profiles", tags=["DescriptiveAnalytics"], response=List[dict])
+def get_descriptive_analytics_for_profiles(request, limit: int = 100):
+    """
+    Get descriptive analytics for the skills of the profiles — number of appearances of each skill.
+    Optional query param:
+        ?limit=100  -> number of skills to include
+    """
+    results = []
+    skills = EscoSkill.objects.all()[:limit]
+
+    for skill in skills:
+        profile_count = Profile.objects.filter(skills__skill_id=skill.id).count()
+        if profile_count > 0:
+            results.append({
+                "Var1": skill.id,
+                "label": skill.label,
+                "Freq": profile_count,
+            })
+
+    results.sort(key=lambda x: x["Freq"], reverse=True)
+    return results
+
+
+@router.get("descriptive-analytics/courses", tags=["DescriptiveAnalytics"], response=List[dict])
+def get_descriptive_analytics_for_courses(request, limit: int = 100):
+    """
+    Get descriptive analytics for the skills of the courses — number of appearances of each skill.
+    Optional query param:
+        ?limit=100  -> number of skills to include
+    """
+    results = []
+    skills = EscoSkill.objects.all()[:limit]
+
+    for skill in skills:
+        course_count = Course.objects.filter(skills__skill_id=skill.id).count()
+        if course_count > 0:
+            results.append({
+                "Var1": skill.id,
+                "label": skill.label,
+                "Freq": course_count,
+            })
+
+    results.sort(key=lambda x: x["Freq"], reverse=True)
+    return results
+
+
+@router.get("descriptive-analytics/law-policies", tags=["DescriptiveAnalytics"], response=List[dict])
+def get_descriptive_analytics_for_law_policies(request, limit: int = 100):
+    """
+    Get descriptive analytics for the skills of the law policies — number of appearances of each skill.
+    Optional query param:
+        ?limit=100  -> number of skills to include
+    """
+    results = []
+    skills = EscoSkill.objects.all()[:limit]
+
+    for skill in skills:
+        policy_count = LawPolicy.objects.filter(skills__skill_id=skill.id).count()
+        if policy_count > 0:
+            results.append({
+                "Var1": skill.id,
+                "label": skill.label,
+                "Freq": policy_count,
+            })
+
+    results.sort(key=lambda x: x["Freq"], reverse=True)
+    return results
+
+
