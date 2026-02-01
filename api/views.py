@@ -1,10 +1,11 @@
+from datetime import date
 from typing import List, Dict, Set, Literal
 
 from django.contrib.auth import authenticate
 from django.db.models import Count
 from django.db.models.functions import TruncMonth
 import numpy as np
-from ninja import Router, Form
+from ninja import Router, Form, Query
 
 from skillab.auth import GlobalAuth
 from api.tasks._helpers import get_descendants
@@ -226,7 +227,9 @@ def get_descriptive_analytics_for_jobs(
     limit: int = 100,
     source: str | None = None,
     occupation_id: str | None = None,
-    location: str = None,
+    location: str | None = Query(None),
+    from_date: date | None = Query(None),
+    to_date: date | None = Query(None),
 ):
     """
     Get descriptive analytics for the skills of the jobs — number of appearances of each skill.
@@ -234,16 +237,22 @@ def get_descriptive_analytics_for_jobs(
         ?limit=100         -> number of skills to include
         ?source=...        -> filter by job source
         ?occupation_id=... -> filter by occupation id
-        ?location=...      -> REQUIRED: filter by job location
+        ?location=...      -> optional: filter by job location
+        ?from_date=YYYY-MM-DD -> optional: filter by upload_date >= from_date
+        ?to_date=YYYY-MM-DD   -> optional: filter by upload_date <= to_date
     """
     if not location:
-        return 400, "location is required"
+        return []
 
     qs = JobSkill.objects.all().filter(job__location=location)
     if source:
         qs = qs.filter(job__source=source)
     if occupation_id:
         qs = qs.filter(job__occupations__occupation_id=occupation_id)
+    if from_date:
+        qs = qs.filter(job__upload_date__gte=from_date)
+    if to_date:
+        qs = qs.filter(job__upload_date__lte=to_date)
 
     rows = (
         qs.values("skill_id", "skill__label")
@@ -405,6 +414,9 @@ def get_exploratory_analytics_jobs_skills_by_location(
     limit: int = 100,
     source: str | None = None,
     occupation_id: str | None = None,
+    location: str | None = Query(None),
+    from_date: date | None = Query(None),
+    to_date: date | None = Query(None),
 ):
     """
     Get exploratory analytics for jobs - skills by location.
@@ -412,16 +424,22 @@ def get_exploratory_analytics_jobs_skills_by_location(
         ?limit=100         -> number of (location, skill) pairs to include
         ?source=...        -> filter by job source
         ?occupation_id=... -> filter by occupation id
-        ?location=...      -> REQUIRED: filter by job location
+        ?location=...      -> optional: filter by job location
+        ?from_date=YYYY-MM-DD -> optional: filter by upload_date >= from_date
+        ?to_date=YYYY-MM-DD   -> optional: filter by upload_date <= to_date
     """
     if not location:
-        return 400, "location is required"
+        return []
 
     qs = JobSkill.objects.all().filter(job__location=location)
     if source:
         qs = qs.filter(job__source=source)
     if occupation_id:
         qs = qs.filter(job__occupations__occupation_id=occupation_id)
+    if from_date:
+        qs = qs.filter(job__upload_date__gte=from_date)
+    if to_date:
+        qs = qs.filter(job__upload_date__lte=to_date)
 
     rows = list(
         qs.exclude(job__location__isnull=True)
@@ -477,6 +495,8 @@ def get_trend_analytics_jobs_skills_by_location(
         ?source=... -> filter by job source
     """
     qs = JobSkill.objects.all()
+    if location:
+        qs = qs.filter(job__location=location)
     if source:
         qs = qs.filter(job__source=source)
 
