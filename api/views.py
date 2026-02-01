@@ -226,6 +226,7 @@ def get_descriptive_analytics_for_jobs(
     limit: int = 100,
     source: str | None = None,
     occupation_id: str | None = None,
+    location: str = None,
 ):
     """
     Get descriptive analytics for the skills of the jobs — number of appearances of each skill.
@@ -233,8 +234,12 @@ def get_descriptive_analytics_for_jobs(
         ?limit=100         -> number of skills to include
         ?source=...        -> filter by job source
         ?occupation_id=... -> filter by occupation id
+        ?location=...      -> REQUIRED: filter by job location
     """
-    qs = JobSkill.objects.all()
+    if not location:
+        return 400, "location is required"
+
+    qs = JobSkill.objects.all().filter(job__location=location)
     if source:
         qs = qs.filter(job__source=source)
     if occupation_id:
@@ -394,7 +399,7 @@ def get_descriptive_analytics_for_profile_locations(
 
 
 # ---------------------- ExploratoryAnalytics (Skills by Location) ----------------------
-@router.get("exploratory-analytics/jobs/skills-by-location", tags=["ExploratoryAnalytics"], response=Dict[str, List[dict]])
+@router.get("exploratory-analytics/jobs/skills-by-location", tags=["ExploratoryAnalytics"], response=List[dict])
 def get_exploratory_analytics_jobs_skills_by_location(
     request,
     limit: int = 100,
@@ -404,66 +409,60 @@ def get_exploratory_analytics_jobs_skills_by_location(
     """
     Get exploratory analytics for jobs - skills by location.
     Optional query params:
-        ?limit=100         -> number of skills per location
+        ?limit=100         -> number of (location, skill) pairs to include
         ?source=...        -> filter by job source
         ?occupation_id=... -> filter by occupation id
+        ?location=...      -> REQUIRED: filter by job location
     """
-    qs = JobSkill.objects.all()
+    if not location:
+        return 400, "location is required"
+
+    qs = JobSkill.objects.all().filter(job__location=location)
     if source:
         qs = qs.filter(job__source=source)
     if occupation_id:
         qs = qs.filter(job__occupations__occupation_id=occupation_id)
 
-    rows = (
+    rows = list(
         qs.exclude(job__location__isnull=True)
         .exclude(job__location="")
         .values("job__location", "skill_id", "skill__label")
         .annotate(Freq=Count("id"))
-        .order_by("job__location", "-Freq")
+        .order_by("-Freq")[:limit]
     )
 
-    grouped: Dict[str, List[dict]] = {}
-    for row in rows:
-        location = row["job__location"]
-        bucket = grouped.setdefault(location, [])
-        if len(bucket) >= limit:
-            continue
-        bucket.append({"Var1": row["skill_id"], "label": row["skill__label"], "Freq": row["Freq"]})
-
-    return grouped
+    return [
+        {"location": row["job__location"], "Var1": row["skill_id"], "label": row["skill__label"], "Freq": row["Freq"]}
+        for row in rows
+    ]
 
 
-@router.get("exploratory-analytics/profiles/skills-by-location", tags=["ExploratoryAnalytics"], response=Dict[str, List[dict]])
+@router.get("exploratory-analytics/profiles/skills-by-location", tags=["ExploratoryAnalytics"], response=List[dict])
 def get_exploratory_analytics_profiles_skills_by_location(
     request, limit: int = 100, source: str | None = None
 ):
     """
     Get exploratory analytics for profiles - skills by location.
     Optional query params:
-        ?limit=100  -> number of skills per location
+        ?limit=100  -> number of (location, skill) pairs to include
         ?source=... -> filter by profile source
     """
     qs = ProfileSkill.objects.all()
     if source:
         qs = qs.filter(profile__source=source)
 
-    rows = (
+    rows = list(
         qs.exclude(profile__location__isnull=True)
         .exclude(profile__location="")
         .values("profile__location", "skill_id", "skill__label")
         .annotate(Freq=Count("id"))
-        .order_by("profile__location", "-Freq")
+        .order_by("-Freq")[:limit]
     )
 
-    grouped: Dict[str, List[dict]] = {}
-    for row in rows:
-        location = row["profile__location"]
-        bucket = grouped.setdefault(location, [])
-        if len(bucket) >= limit:
-            continue
-        bucket.append({"Var1": row["skill_id"], "label": row["skill__label"], "Freq": row["Freq"]})
-
-    return grouped
+    return [
+        {"location": row["profile__location"], "Var1": row["skill_id"], "label": row["skill__label"], "Freq": row["Freq"]}
+        for row in rows
+    ]
 
 
 # ---------------------- TrendAnalytics (Skills per Month) ----------------------
