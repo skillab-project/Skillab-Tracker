@@ -241,10 +241,9 @@ def get_descriptive_analytics_for_jobs(
         ?from_date=YYYY-MM-DD -> optional: filter by upload_date >= from_date
         ?to_date=YYYY-MM-DD   -> optional: filter by upload_date <= to_date
     """
-    if not location:
-        return []
-
-    qs = JobSkill.objects.all().filter(job__location=location)
+    qs = JobSkill.objects.all()
+    if location:
+        qs = qs.filter(job__location=location)
     if source:
         qs = qs.filter(job__source=source)
     if occupation_id:
@@ -428,10 +427,9 @@ def get_exploratory_analytics_jobs_skills_by_location(
         ?from_date=YYYY-MM-DD -> optional: filter by upload_date >= from_date
         ?to_date=YYYY-MM-DD   -> optional: filter by upload_date <= to_date
     """
-    if not location:
-        return []
-
-    qs = JobSkill.objects.all().filter(job__location=location)
+    qs = JobSkill.objects.all()
+    if location:
+        qs = qs.filter(job__location=location)
     if source:
         qs = qs.filter(job__source=source)
     if occupation_id:
