@@ -360,26 +360,29 @@ def get_descriptive_analytics_for_law_policies(
 # ---------------------- DescriptiveAnalytics (Locations) ----------------------
 @router.get("descriptive-analytics/jobs/locations", tags=["DescriptiveLocations"], response=List[dict])
 def get_descriptive_analytics_for_job_locations(
-    request, limit: int = 100, source: str | None = None
+    request, limit: int = 100, source: str | None = None, location_code: str | None = None
 ):
     """
-    Get descriptive analytics for job locations - number of appearances of each location.
+    Get descriptive analytics for job locations - number of appearances of each location code.
     Optional query params:
-        ?limit=100  -> number of locations to include
-        ?source=... -> filter by job source
+        ?limit=100          -> number of location codes to include
+        ?source=...         -> filter by job source
+        ?location_code=...  -> filter jobs by location_code
     """
     qs = Job.objects.all()
     if source:
         qs = qs.filter(source=source)
+    if location_code:
+        qs = qs.filter(location_code=location_code)
 
     rows = (
-        qs.exclude(location__isnull=True)
-        .exclude(location="")
-        .values("location")
+        qs.exclude(location_code__isnull=True)
+        .exclude(location_code="")
+        .values("location_code")
         .annotate(Freq=Count("id"))
         .order_by("-Freq")[:limit]
     )
-    return [{"Var1": row["location"], "Freq": row["Freq"]} for row in rows]
+    return [{"Var1": row["location_code"], "Freq": row["Freq"]} for row in rows]
 
 
 @router.get("descriptive-analytics/profiles/locations", tags=["DescriptiveLocations"], response=List[dict])
@@ -395,6 +398,33 @@ def get_descriptive_analytics_for_profile_locations(
     qs = Profile.objects.all()
     if source:
         qs = qs.filter(source=source)
+@router.get("descriptive-analytics/law-policies/types", tags=["DescriptivePolicyTypes"], response=List[dict])
+def get_descriptive_analytics_for_law_policy_types(
+    request, limit: int = 100, source: str | None = None, type: str | None = None
+):
+    """
+    Get descriptive analytics for law policy types - number of appearances of each type.
+    Optional query params:
+        ?limit=100  -> number of types to include
+        ?source=... -> filter by law policy source
+        ?type=...   -> filter by law policy type
+    """
+    qs = LawPolicy.objects.all()
+    if source:
+        qs = qs.filter(source=source)
+    if type:
+        qs = qs.filter(type=type)
+
+    rows = (
+        qs.exclude(type__isnull=True)
+        .exclude(type="")
+        .values("type")
+        .annotate(Freq=Count("id"))
+        .order_by("-Freq")[:limit]
+    )
+    return [{"Var1": row["type"], "Freq": row["Freq"]} for row in rows]
+
+
 
     rows = (
         qs.exclude(location__isnull=True)
@@ -413,23 +443,23 @@ def get_exploratory_analytics_jobs_skills_by_location(
     limit: int = 100,
     source: str | None = None,
     occupation_id: str | None = None,
-    location: str | None = Query(None),
+    location_code: str | None = Query(None),
     from_date: date | None = Query(None),
     to_date: date | None = Query(None),
 ):
     """
-    Get exploratory analytics for jobs - skills by location.
+    Get exploratory analytics for jobs - skills by location code.
     Optional query params:
-        ?limit=100         -> number of (location, skill) pairs to include
+        ?limit=100         -> number of (location_code, skill) pairs to include
         ?source=...        -> filter by job source
         ?occupation_id=... -> filter by occupation id
-        ?location=...      -> optional: filter by job location
+        ?location_code=... -> optional: filter by job location_code
         ?from_date=YYYY-MM-DD -> optional: filter by upload_date >= from_date
         ?to_date=YYYY-MM-DD   -> optional: filter by upload_date <= to_date
     """
     qs = JobSkill.objects.all()
-    if location:
-        qs = qs.filter(job__location=location)
+    if location_code:
+        qs = qs.filter(job__location_code=location_code)
     if source:
         qs = qs.filter(job__source=source)
     if occupation_id:
@@ -440,15 +470,20 @@ def get_exploratory_analytics_jobs_skills_by_location(
         qs = qs.filter(job__upload_date__lte=to_date)
 
     rows = list(
-        qs.exclude(job__location__isnull=True)
-        .exclude(job__location="")
-        .values("job__location", "skill_id", "skill__label")
+        qs.exclude(job__location_code__isnull=True)
+        .exclude(job__location_code="")
+        .values("job__location_code", "skill_id", "skill__label")
         .annotate(Freq=Count("id"))
         .order_by("-Freq")[:limit]
     )
 
     return [
-        {"location": row["job__location"], "Var1": row["skill_id"], "label": row["skill__label"], "Freq": row["Freq"]}
+        {
+            "location_code": row["job__location_code"],
+            "Var1": row["skill_id"],
+            "label": row["skill__label"],
+            "Freq": row["Freq"],
+        }
         for row in rows
     ]
 
@@ -481,37 +516,84 @@ def get_exploratory_analytics_profiles_skills_by_location(
     ]
 
 
+@router.get("exploratory-analytics/law-policies/skills-by-type", tags=["ExploratoryAnalytics"], response=List[dict])
+def get_exploratory_analytics_law_policies_skills_by_type(
+    request, limit: int = 100, source: str | None = None, type: str | None = None
+):
+    """
+    Get exploratory analytics for law policies - skills by type.
+    Optional query params:
+        ?limit=100  -> number of (type, skill) pairs to include
+        ?source=... -> filter by law policy source
+        ?type=...   -> filter by law policy type
+    """
+    qs = LawPolicySkill.objects.all()
+    if source:
+        qs = qs.filter(law_policy__source=source)
+    if type:
+        qs = qs.filter(law_policy__type=type)
+
+    rows = list(
+        qs.exclude(law_policy__type__isnull=True)
+        .exclude(law_policy__type="")
+        .values("law_policy__type", "skill_id", "skill__label")
+        .annotate(Freq=Count("id"))
+        .order_by("-Freq")[:limit]
+    )
+
+    return [
+        {"type": row["law_policy__type"], "Var1": row["skill_id"], "label": row["skill__label"], "Freq": row["Freq"]}
+        for row in rows
+    ]
+
+
 # ---------------------- TrendAnalytics (Skills per Month) ----------------------
 @router.get("trend-analytics/jobs/skills-by-location", tags=["TrendAnalytics"], response=Dict[str, List[dict]])
 def get_trend_analytics_jobs_skills_by_location(
-    request, limit: int = 100, source: str | None = None
+    request,
+    limit: int = 100,
+    source: str | None = None,
+    occupation_id: str | None = None,
+    location_code: str | None = Query(None),
+    from_date: date | None = Query(None),
+    to_date: date | None = Query(None),
 ):
     """
-    Get trend analytics for jobs - skill frequencies per month by location.
+    Get trend analytics for jobs - skill frequencies per month by location code.
     Optional query params:
-        ?limit=100  -> number of months per location
-        ?source=... -> filter by job source
+        ?limit=100            -> number of months per location code
+        ?source=...           -> filter by job source
+        ?occupation_id=...    -> filter by occupation id
+        ?location_code=...    -> filter by job location_code
+        ?from_date=YYYY-MM-DD -> filter by upload_date >= from_date
+        ?to_date=YYYY-MM-DD   -> filter by upload_date <= to_date
     """
     qs = JobSkill.objects.all()
-    if location:
-        qs = qs.filter(job__location=location)
+    if location_code:
+        qs = qs.filter(job__location_code=location_code)
     if source:
         qs = qs.filter(job__source=source)
+    if occupation_id:
+        qs = qs.filter(job__occupations__occupation_id=occupation_id)
+    if from_date:
+        qs = qs.filter(job__upload_date__gte=from_date)
+    if to_date:
+        qs = qs.filter(job__upload_date__lte=to_date)
 
     rows = (
-        qs.exclude(job__location__isnull=True)
-        .exclude(job__location="")
+        qs.exclude(job__location_code__isnull=True)
+        .exclude(job__location_code="")
         .exclude(job__upload_date__isnull=True)
         .annotate(month=TruncMonth("job__upload_date"))
-        .values("job__location", "month")
+        .values("job__location_code", "month")
         .annotate(Freq=Count("id"))
-        .order_by("job__location", "month")
+        .order_by("job__location_code", "month")
     )
 
     grouped: Dict[str, List[dict]] = {}
     for row in rows:
-        location = row["job__location"]
-        bucket = grouped.setdefault(location, [])
+        code = row["job__location_code"]
+        bucket = grouped.setdefault(code, [])
         if len(bucket) >= limit:
             continue
         month = row["month"]
@@ -520,6 +602,54 @@ def get_trend_analytics_jobs_skills_by_location(
     return grouped
 
 
+@router.get("trend-analytics/law-policies/skills-by-type", tags=["TrendAnalytics"], response=Dict[str, List[dict]])
+def get_trend_analytics_law_policies_skills_by_type(
+    request,
+    limit: int = 100,
+    source: str | None = None,
+    type: str | None = None,
+    from_date: date | None = Query(None),
+    to_date: date | None = Query(None),
+):
+    """
+    Get trend analytics for law policies - skill frequencies per month by type.
+    Optional query params:
+        ?limit=100            -> number of months per type
+        ?source=...           -> filter by law policy source
+        ?type=...             -> filter by law policy type
+        ?from_date=YYYY-MM-DD -> filter by publication_date >= from_date
+        ?to_date=YYYY-MM-DD   -> filter by publication_date <= to_date
+    """
+    qs = LawPolicySkill.objects.all()
+    if source:
+        qs = qs.filter(law_policy__source=source)
+    if type:
+        qs = qs.filter(law_policy__type=type)
+    if from_date:
+        qs = qs.filter(law_policy__publication_date__gte=from_date)
+    if to_date:
+        qs = qs.filter(law_policy__publication_date__lte=to_date)
+
+    rows = (
+        qs.exclude(law_policy__type__isnull=True)
+        .exclude(law_policy__type="")
+        .exclude(law_policy__publication_date__isnull=True)
+        .annotate(month=TruncMonth("law_policy__publication_date"))
+        .values("law_policy__type", "month")
+        .annotate(Freq=Count("id"))
+        .order_by("law_policy__type", "month")
+    )
+
+    grouped: Dict[str, List[dict]] = {}
+    for row in rows:
+        policy_type = row["law_policy__type"]
+        bucket = grouped.setdefault(policy_type, [])
+        if len(bucket) >= limit:
+            continue
+        month = row["month"]
+        bucket.append({"Date": month.strftime("%m/%Y") if month else None, "Freq": row["Freq"]})
+
+    return grouped
 # ---------------------- ClusteringAnalytics (Skills Co-occurrence) ----------------------
 
 def _kmeans(points: np.ndarray, k: int, iterations: int = 20) -> List[int]:
