@@ -444,6 +444,7 @@ def get_exploratory_analytics_jobs_skills_by_location(
     source: str | None = None,
     occupation_id: str | None = None,
     location_code: str | None = Query(None),
+    skill_id: str | None = Query(None),
     from_date: date | None = Query(None),
     to_date: date | None = Query(None),
 ):
@@ -460,6 +461,8 @@ def get_exploratory_analytics_jobs_skills_by_location(
     qs = JobSkill.objects.all()
     if location_code:
         qs = qs.filter(job__location_code=location_code)
+    if skill_id:
+        qs = qs.filter(skill_id=skill_id)
     if source:
         qs = qs.filter(job__source=source)
     if occupation_id:
@@ -548,29 +551,33 @@ def get_exploratory_analytics_law_policies_skills_by_type(
 
 
 # ---------------------- TrendAnalytics (Skills per Month) ----------------------
-@router.get("trend-analytics/jobs/skills-by-location", tags=["TrendAnalytics"], response=Dict[str, List[dict]])
+@router.get("trend-analytics/jobs/skills-by-location", tags=["TrendAnalytics"], response=List[dict])
 def get_trend_analytics_jobs_skills_by_location(
     request,
     limit: int = 100,
     source: str | None = None,
     occupation_id: str | None = None,
     location_code: str | None = Query(None),
+    skill_id: str | None = Query(None),
     from_date: date | None = Query(None),
     to_date: date | None = Query(None),
 ):
     """
     Get trend analytics for jobs - skill frequencies per month by location code.
     Optional query params:
-        ?limit=100            -> number of months per location code
+        ?limit=100            -> number of rows to include
         ?source=...           -> filter by job source
         ?occupation_id=...    -> filter by occupation id
         ?location_code=...    -> filter by job location_code
+        ?skill_id=...         -> filter by skill id
         ?from_date=YYYY-MM-DD -> filter by upload_date >= from_date
         ?to_date=YYYY-MM-DD   -> filter by upload_date <= to_date
     """
     qs = JobSkill.objects.all()
     if location_code:
         qs = qs.filter(job__location_code=location_code)
+    if skill_id:
+        qs = qs.filter(skill_id=skill_id)
     if source:
         qs = qs.filter(job__source=source)
     if occupation_id:
@@ -580,43 +587,43 @@ def get_trend_analytics_jobs_skills_by_location(
     if to_date:
         qs = qs.filter(job__upload_date__lte=to_date)
 
-    rows = (
+    rows = list(
         qs.exclude(job__location_code__isnull=True)
         .exclude(job__location_code="")
         .exclude(job__upload_date__isnull=True)
         .annotate(month=TruncMonth("job__upload_date"))
-        .values("job__location_code", "month")
+        .values("job__location_code", "skill_id", "skill__label", "month")
         .annotate(Freq=Count("id"))
-        .order_by("job__location_code", "month")
+        .order_by("job__location_code", "skill_id", "month")[:limit]
     )
 
-    grouped: Dict[str, List[dict]] = {}
-    for row in rows:
-        code = row["job__location_code"]
-        bucket = grouped.setdefault(code, [])
-        if len(bucket) >= limit:
-            continue
-        month = row["month"]
-        bucket.append({"Date": month.strftime("%m/%Y") if month else None, "Freq": row["Freq"]})
-
-    return grouped
-
-
-@router.get("trend-analytics/law-policies/skills-by-type", tags=["TrendAnalytics"], response=Dict[str, List[dict]])
+    return [
+        {
+            "location_code": row["job__location_code"],
+            "Var1": row["skill_id"],
+            "label": row["skill__label"],
+            "Date": row["month"].strftime("%m/%Y") if row["month"] else None,
+            "Freq": row["Freq"],
+        }
+        for row in rows
+    ]
+@router.get("trend-analytics/law-policies/skills-by-type", tags=["TrendAnalytics"], response=List[dict])
 def get_trend_analytics_law_policies_skills_by_type(
     request,
     limit: int = 100,
     source: str | None = None,
     type: str | None = None,
+    skill_id: str | None = Query(None),
     from_date: date | None = Query(None),
     to_date: date | None = Query(None),
 ):
     """
     Get trend analytics for law policies - skill frequencies per month by type.
     Optional query params:
-        ?limit=100            -> number of months per type
+        ?limit=100            -> number of rows to include
         ?source=...           -> filter by law policy source
         ?type=...             -> filter by law policy type
+        ?skill_id=...         -> filter by skill id
         ?from_date=YYYY-MM-DD -> filter by publication_date >= from_date
         ?to_date=YYYY-MM-DD   -> filter by publication_date <= to_date
     """
@@ -625,31 +632,33 @@ def get_trend_analytics_law_policies_skills_by_type(
         qs = qs.filter(law_policy__source=source)
     if type:
         qs = qs.filter(law_policy__type=type)
+    if skill_id:
+        qs = qs.filter(skill_id=skill_id)
     if from_date:
         qs = qs.filter(law_policy__publication_date__gte=from_date)
     if to_date:
         qs = qs.filter(law_policy__publication_date__lte=to_date)
 
-    rows = (
+    rows = list(
         qs.exclude(law_policy__type__isnull=True)
         .exclude(law_policy__type="")
         .exclude(law_policy__publication_date__isnull=True)
         .annotate(month=TruncMonth("law_policy__publication_date"))
-        .values("law_policy__type", "month")
+        .values("law_policy__type", "skill_id", "skill__label", "month")
         .annotate(Freq=Count("id"))
-        .order_by("law_policy__type", "month")
+        .order_by("law_policy__type", "skill_id", "month")[:limit]
     )
 
-    grouped: Dict[str, List[dict]] = {}
-    for row in rows:
-        policy_type = row["law_policy__type"]
-        bucket = grouped.setdefault(policy_type, [])
-        if len(bucket) >= limit:
-            continue
-        month = row["month"]
-        bucket.append({"Date": month.strftime("%m/%Y") if month else None, "Freq": row["Freq"]})
-
-    return grouped
+    return [
+        {
+            "type": row["law_policy__type"],
+            "Var1": row["skill_id"],
+            "label": row["skill__label"],
+            "Date": row["month"].strftime("%m/%Y") if row["month"] else None,
+            "Freq": row["Freq"],
+        }
+        for row in rows
+    ]
 # ---------------------- ClusteringAnalytics (Skills Co-occurrence) ----------------------
 
 def _kmeans(points: np.ndarray, k: int, iterations: int = 20) -> List[int]:
