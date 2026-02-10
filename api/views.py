@@ -227,7 +227,7 @@ def get_descriptive_analytics_for_jobs(
     limit: int = 100,
     source: str | None = None,
     occupation_id: str | None = None,
-    location: str | None = Query(None),
+    location_code: str | None = Query(None),
     from_date: date | None = Query(None),
     to_date: date | None = Query(None),
 ):
@@ -237,13 +237,13 @@ def get_descriptive_analytics_for_jobs(
         ?limit=100         -> number of skills to include
         ?source=...        -> filter by job source
         ?occupation_id=... -> filter by occupation id
-        ?location=...      -> optional: filter by job location
+        ?location_code=... -> optional: filter by job location code
         ?from_date=YYYY-MM-DD -> optional: filter by upload_date >= from_date
         ?to_date=YYYY-MM-DD   -> optional: filter by upload_date <= to_date
     """
     qs = JobSkill.objects.all()
-    if location:
-        qs = qs.filter(job__location=location)
+    if location_code:
+        qs = qs.filter(job__location_code=location_code)
     if source:
         qs = qs.filter(job__source=source)
     if occupation_id:
