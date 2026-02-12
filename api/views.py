@@ -575,7 +575,7 @@ def get_trend_analytics_jobs_skills_by_location(
     to_date: date | None = Query(None),
 ):
     """
-    Get trend analytics for jobs - frequencies per month by location code.
+    Get trend analytics for jobs - job counts per month by location code.
     Optional query params:
         ?limit=100            -> number of rows to include
         ?source=...           -> filter by job source
@@ -584,31 +584,31 @@ def get_trend_analytics_jobs_skills_by_location(
         ?from_date=YYYY-MM-DD -> filter by upload_date >= from_date
         ?to_date=YYYY-MM-DD   -> filter by upload_date <= to_date
     """
-    qs = JobSkill.objects.all()
+    qs = Job.objects.all()
     if location_code:
-        qs = qs.filter(job__location_code=location_code)
+        qs = qs.filter(location_code=location_code)
     if source:
-        qs = qs.filter(job__source=source)
+        qs = qs.filter(source=source)
     if occupation_id:
-        qs = qs.filter(job__occupations__occupation_id=occupation_id)
+        qs = qs.filter(occupations__occupation_id=occupation_id)
     if from_date:
-        qs = qs.filter(job__upload_date__gte=from_date)
+        qs = qs.filter(upload_date__gte=from_date)
     if to_date:
-        qs = qs.filter(job__upload_date__lte=to_date)
+        qs = qs.filter(upload_date__lte=to_date)
 
     rows = list(
-        qs.exclude(job__location_code__isnull=True)
-        .exclude(job__location_code="")
-        .exclude(job__upload_date__isnull=True)
-        .annotate(month=TruncMonth("job__upload_date"))
-        .values("job__location_code", "month")
+        qs.exclude(location_code__isnull=True)
+        .exclude(location_code="")
+        .exclude(upload_date__isnull=True)
+        .annotate(month=TruncMonth("upload_date"))
+        .values("location_code", "month")
         .annotate(Freq=Count("id"))
-        .order_by("job__location_code", "month")[:limit]
+        .order_by("location_code", "month")[:limit]
     )
 
     return [
         {
-            "location_code": row["job__location_code"],
+            "location_code": row["location_code"],
             "Date": row["month"].strftime("%m/%Y") if row["month"] else None,
             "Freq": row["Freq"],
         }
@@ -624,7 +624,7 @@ def get_trend_analytics_law_policies_skills_by_type(
     to_date: date | None = Query(None),
 ):
     """
-    Get trend analytics for law policies - frequencies per month by type.
+    Get trend analytics for law policies - policy counts per month by type.
     Optional query params:
         ?limit=100            -> number of rows to include
         ?source=...           -> filter by law policy source
@@ -632,29 +632,29 @@ def get_trend_analytics_law_policies_skills_by_type(
         ?from_date=YYYY-MM-DD -> filter by publication_date >= from_date
         ?to_date=YYYY-MM-DD   -> filter by publication_date <= to_date
     """
-    qs = LawPolicySkill.objects.all()
+    qs = LawPolicy.objects.all()
     if source:
-        qs = qs.filter(law_policy__source=source)
+        qs = qs.filter(source=source)
     if type:
-        qs = qs.filter(law_policy__type=type)
+        qs = qs.filter(type=type)
     if from_date:
-        qs = qs.filter(law_policy__publication_date__gte=from_date)
+        qs = qs.filter(publication_date__gte=from_date)
     if to_date:
-        qs = qs.filter(law_policy__publication_date__lte=to_date)
+        qs = qs.filter(publication_date__lte=to_date)
 
     rows = list(
-        qs.exclude(law_policy__type__isnull=True)
-        .exclude(law_policy__type="")
-        .exclude(law_policy__publication_date__isnull=True)
-        .annotate(month=TruncMonth("law_policy__publication_date"))
-        .values("law_policy__type", "month")
+        qs.exclude(type__isnull=True)
+        .exclude(type="")
+        .exclude(publication_date__isnull=True)
+        .annotate(month=TruncMonth("publication_date"))
+        .values("type", "month")
         .annotate(Freq=Count("id"))
-        .order_by("law_policy__type", "month")[:limit]
+        .order_by("type", "month")[:limit]
     )
 
     return [
         {
-            "type": row["law_policy__type"],
+            "type": row["type"],
             "Date": row["month"].strftime("%m/%Y") if row["month"] else None,
             "Freq": row["Freq"],
         }
