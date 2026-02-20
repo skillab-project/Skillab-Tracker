@@ -529,6 +529,24 @@ class Job(models.Model):
         blank=True,
         help_text="Location code of the job (e.g. GR, DE, FR, ...)",
     )
+    nuts1 = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        help_text="NUTS level 1 label of the job location.",
+    )
+    nuts2 = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        help_text="NUTS level 2 label of the job location.",
+    )
+    nuts3 = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        help_text="NUTS level 3 label of the job location.",
+    )
     upload_date = models.DateField(
         null=True, blank=True, help_text="Date when the job was uploaded."
     )

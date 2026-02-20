@@ -1,9 +1,13 @@
 from datetime import datetime, timedelta
-from typing import List, Union
-from typing import Iterator, Iterable, List
+from typing import Dict, Iterable, Iterator, List, Tuple, Union
+import csv
 import logging
-import time
 import re
+import time
+import unicodedata
+from difflib import SequenceMatcher
+from functools import lru_cache
+from pathlib import Path
 
 from bs4 import BeautifulSoup
 import requests
@@ -39,6 +43,235 @@ COUNTRY_CODE_MAP = {
     "https://jobs.de": "DE",
     "https://lesjeudis.com": "FR",
 }
+
+NUTS_EL_FILE = Path(__file__).resolve().parent / "data" / "nuts_official_2024_el.csv"
+
+# Common English aliases from kariera.gr location strings to NUTS-3 codes.
+EL_LOCATION_ALIAS_TO_NUTS3 = {
+    "athens": "EL303",
+    "athina": "EL303",
+    "thessaloniki": "EL522",
+    "piraeus": "EL307",
+    "peiraias": "EL307",
+    "patras": "EL632",
+    "larissa": "EL612",
+    "heraklion": "EL431",
+    "iraklio": "EL431",
+    "chania": "EL434",
+    "ioannina": "EL543",
+    "volos": "EL613",
+    "kavala": "EL515",
+    "serres": "EL526",
+    "drama": "EL514",
+    "kozani": "EL531",
+    "xanthi": "EL512",
+    "rhodes": "EL421",
+    "rodos": "EL421",
+    "lesvos": "EL411",
+    "lesbos": "EL411",
+    "samos": "EL412",
+    "corfu": "EL622",
+}
+
+GREEK_TO_LATIN_MAP = str.maketrans(
+    {
+        "α": "a",
+        "β": "v",
+        "γ": "g",
+        "δ": "d",
+        "ε": "e",
+        "ζ": "z",
+        "η": "i",
+        "θ": "th",
+        "ι": "i",
+        "κ": "k",
+        "λ": "l",
+        "μ": "m",
+        "ν": "n",
+        "ξ": "x",
+        "ο": "o",
+        "π": "p",
+        "ρ": "r",
+        "σ": "s",
+        "ς": "s",
+        "τ": "t",
+        "υ": "y",
+        "φ": "f",
+        "χ": "ch",
+        "ψ": "ps",
+        "ω": "o",
+        "Α": "A",
+        "Β": "V",
+        "Γ": "G",
+        "Δ": "D",
+        "Ε": "E",
+        "Ζ": "Z",
+        "Η": "I",
+        "Θ": "Th",
+        "Ι": "I",
+        "Κ": "K",
+        "Λ": "L",
+        "Μ": "M",
+        "Ν": "N",
+        "Ξ": "X",
+        "Ο": "O",
+        "Π": "P",
+        "Ρ": "R",
+        "Σ": "S",
+        "Τ": "T",
+        "Υ": "Y",
+        "Φ": "F",
+        "Χ": "Ch",
+        "Ψ": "Ps",
+        "Ω": "O",
+    }
+)
+
+
+def _strip_accents(value: str) -> str:
+    normalized = unicodedata.normalize("NFKD", value or "")
+    return "".join(ch for ch in normalized if not unicodedata.combining(ch))
+
+
+def _to_latin(value: str) -> str:
+    return _strip_accents(value).translate(GREEK_TO_LATIN_MAP)
+
+
+def _normalize_text(value: str) -> str:
+    value = _strip_accents((value or "").strip().lower())
+    value = re.sub(r"[^0-9a-zA-Z\u0370-\u03FF]+", " ", value)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _label_variants(label: str) -> List[str]:
+    parts = [label] + [p for p in re.split(r"[,/()–—-]+", label) if p.strip()]
+    variants = set()
+    for item in parts:
+        normalized = _normalize_text(item)
+        latin_normalized = _normalize_text(_to_latin(item))
+        if normalized:
+            variants.add(normalized)
+        if latin_normalized:
+            variants.add(latin_normalized)
+    return [v for v in variants if len(v) >= 3]
+
+
+@lru_cache(maxsize=1)
+def _load_el_nuts() -> Tuple[Dict[int, Dict[str, str]], Dict[int, List[Tuple[str, str]]]]:
+    labels_by_level: Dict[int, Dict[str, str]] = {1: {}, 2: {}, 3: {}}
+    search_by_level: Dict[int, List[Tuple[str, str]]] = {1: [], 2: [], 3: []}
+
+    if not NUTS_EL_FILE.exists():
+        return labels_by_level, search_by_level
+
+    with NUTS_EL_FILE.open(encoding="utf-8", newline="") as file:
+        for row in csv.DictReader(file):
+            try:
+                level = int(row["nuts_level"])
+            except (TypeError, ValueError):
+                continue
+            if level not in {1, 2, 3}:
+                continue
+
+            code = (row.get("nuts_code") or "").strip()
+            label = (row.get("nuts_label") or "").strip()
+            if not code or not label:
+                continue
+
+            labels_by_level[level][code] = label
+            search_by_level[level].extend((variant, code) for variant in _label_variants(label))
+
+    return labels_by_level, search_by_level
+
+
+def _location_candidates(location: str, country: str) -> List[str]:
+    if not location:
+        return []
+
+    country_normalized = _normalize_text(country)
+    parts = [part.strip() for part in location.split(",") if part.strip()]
+    parts = [part for part in parts if _normalize_text(part) != country_normalized]
+    if not parts:
+        parts = [location]
+
+    candidates = {}
+    for text in [" ".join(parts)] + parts:
+        normalized = _normalize_text(text)
+        latin_normalized = _normalize_text(_to_latin(text))
+        if normalized and normalized not in {"greece", "ellada", "remote"}:
+            candidates[normalized] = None
+        if latin_normalized and latin_normalized not in {"greece", "ellada", "remote"}:
+            candidates[latin_normalized] = None
+
+    return sorted(candidates.keys(), key=len, reverse=True)
+
+
+def _find_best_nuts_code(
+    candidates: List[str], search_rows: List[Tuple[str, str]]
+) -> Union[str, None]:
+    best_code = None
+    best_score = -1.0
+
+    for candidate in candidates:
+        for variant, code in search_rows:
+            if candidate == variant:
+                score = 1000 + len(variant)
+            elif candidate in variant or variant in candidate:
+                score = 800 + min(len(candidate), len(variant))
+            else:
+                ratio = SequenceMatcher(None, candidate, variant).ratio()
+                if ratio < 0.88:
+                    continue
+                score = ratio * 100
+
+            if score > best_score:
+                best_score = score
+                best_code = code
+
+    return best_code
+
+
+def get_nuts_labels_for_kariera_job(
+    location: str, location_code: str, source: str
+) -> Tuple[Union[str, None], Union[str, None], Union[str, None]]:
+    if source != "kariera.gr" or location_code != "EL":
+        return None, None, None
+
+    labels_by_level, search_by_level = _load_el_nuts()
+    candidates = _location_candidates(location, COUNTRY_MAP["https://kariera.gr"])
+    if not candidates:
+        return None, None, None
+
+    for candidate in candidates:
+        alias_code = EL_LOCATION_ALIAS_TO_NUTS3.get(candidate)
+        if alias_code:
+            return (
+                labels_by_level[1].get(alias_code[:3]),
+                labels_by_level[2].get(alias_code[:4]),
+                labels_by_level[3].get(alias_code),
+            )
+
+    nuts3_code = _find_best_nuts_code(candidates, search_by_level[3])
+    if nuts3_code:
+        return (
+            labels_by_level[1].get(nuts3_code[:3]),
+            labels_by_level[2].get(nuts3_code[:4]),
+            labels_by_level[3].get(nuts3_code),
+        )
+
+    nuts2_code = _find_best_nuts_code(candidates, search_by_level[2])
+    if nuts2_code:
+        return (
+            labels_by_level[1].get(nuts2_code[:3]),
+            labels_by_level[2].get(nuts2_code),
+            None,
+        )
+
+    nuts1_code = _find_best_nuts_code(candidates, search_by_level[1])
+    if nuts1_code:
+        return labels_by_level[1].get(nuts1_code), None, None
+
+    return None, None, None
 
 
 def batched(iterable: Iterable, batch_size: int) -> Iterator[List]:
@@ -167,6 +400,13 @@ def insert_jobs():
 
                     location, upload_date, minimum_level, job_type = job_details[:4]
 
+                    job_location = f"{location}, {COUNTRY_MAP[base_url]}"
+                    nuts1, nuts2, nuts3 = get_nuts_labels_for_kariera_job(
+                        location=job_location,
+                        location_code=COUNTRY_CODE_MAP[base_url],
+                        source=source,
+                    )
+
                     job = Job(
                         title=soup.select_one(".JobTitle_title__irhyN").get_text(),
                         description=soup.select_one(
@@ -174,8 +414,11 @@ def insert_jobs():
                         ).get_text(),
                         experience_level=minimum_level,
                         type=job_type,
-                        location=f"{location}, {COUNTRY_MAP[base_url]}",
+                        location=job_location,
                         location_code=COUNTRY_CODE_MAP[base_url],
+                        nuts1=nuts1,
+                        nuts2=nuts2,
+                        nuts3=nuts3,
                         upload_date=parse_upload_date(upload_date),
                         source=source,
                         source_id=int(job_url.rstrip("/").split("/")[-1].split("?")[0]),
@@ -298,6 +541,10 @@ def insert_jobs():
                     "experience_level",
                     "type",
                     "location",
+                    "location_code",
+                    "nuts1",
+                    "nuts2",
+                    "nuts3",
                     "upload_date",
                 ],
                 unique_fields=["source", "source_id"],
