@@ -4,6 +4,7 @@ from django.conf import settings
 import pandas as pd
 
 from api.models import EscoSkill, IscoOccupation, JobSkill, JobOccupation, Job
+from api.tasks._nuts_mapper import map_nuts_labels
 from django.db.models import Count
 
 # Setup logging and initialize variables
@@ -58,6 +59,7 @@ for i, file in enumerate(oja_files):
     df["location"] = df["location"].str.replace("^, ", "", regex=True).str.strip()
     df.drop(columns=["city", "country"], inplace=True)
     df.rename(columns={"country_id": "location_code"}, inplace=True)
+    df["location_code"] = df["location_code"].str.upper()
 
     # Find type and drop old columns
     df["type"] = df["contract"] + ", " + df["working_time"]
@@ -99,12 +101,20 @@ for i, file in enumerate(oja_files):
         }
     )
 
+    df[["nuts1", "nuts2", "nuts3"]] = df.apply(
+        lambda row: pd.Series(map_nuts_labels(row["location"], row["location_code"])),
+        axis=1,
+    )
+
     # Insert Jobs in bulk
     jobs = Job.objects.bulk_create(
         [
             Job(
                 location=row["location"],
                 location_code=row["location_code"],
+                nuts1=row["nuts1"],
+                nuts2=row["nuts2"],
+                nuts3=row["nuts3"],
                 type=row["type"],
                 upload_date=row["upload_date"],
                 experience_level=row["experience_level"],
@@ -118,6 +128,9 @@ for i, file in enumerate(oja_files):
         update_fields=[
             "location",
             "location_code",
+            "nuts1",
+            "nuts2",
+            "nuts3",
             "type",
             "upload_date",
             "experience_level",

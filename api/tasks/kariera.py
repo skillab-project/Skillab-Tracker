@@ -19,6 +19,7 @@ from api.tasks._helpers import (
     translate_texts_fast,
     filter_unskilled_jobs,
 )
+from api.tasks._nuts_mapper import map_nuts_labels
 
 
 logger = logging.getLogger(__name__)
@@ -234,44 +235,8 @@ def _find_best_nuts_code(
 def get_nuts_labels_for_kariera_job(
     location: str, location_code: str, source: str
 ) -> Tuple[Union[str, None], Union[str, None], Union[str, None]]:
-    if source != "kariera.gr" or location_code != "EL":
-        return None, None, None
-
-    labels_by_level, search_by_level = _load_el_nuts()
-    candidates = _location_candidates(location, COUNTRY_MAP["https://kariera.gr"])
-    if not candidates:
-        return None, None, None
-
-    for candidate in candidates:
-        alias_code = EL_LOCATION_ALIAS_TO_NUTS3.get(candidate)
-        if alias_code:
-            return (
-                labels_by_level[1].get(alias_code[:3]),
-                labels_by_level[2].get(alias_code[:4]),
-                labels_by_level[3].get(alias_code),
-            )
-
-    nuts3_code = _find_best_nuts_code(candidates, search_by_level[3])
-    if nuts3_code:
-        return (
-            labels_by_level[1].get(nuts3_code[:3]),
-            labels_by_level[2].get(nuts3_code[:4]),
-            labels_by_level[3].get(nuts3_code),
-        )
-
-    nuts2_code = _find_best_nuts_code(candidates, search_by_level[2])
-    if nuts2_code:
-        return (
-            labels_by_level[1].get(nuts2_code[:3]),
-            labels_by_level[2].get(nuts2_code),
-            None,
-        )
-
-    nuts1_code = _find_best_nuts_code(candidates, search_by_level[1])
-    if nuts1_code:
-        return labels_by_level[1].get(nuts1_code), None, None
-
-    return None, None, None
+    _ = source  # kept for compatibility with existing call site
+    return map_nuts_labels(location, location_code)
 
 
 def batched(iterable: Iterable, batch_size: int) -> Iterator[List]:

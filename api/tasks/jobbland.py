@@ -15,11 +15,80 @@ from api.tasks._helpers import (
     translate_texts_fast,
     filter_unskilled_jobs_without_orgs,
 )
+from api.tasks._nuts_mapper import map_nuts_labels
 
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://jobbland.se"
 SOURCE = "jobbland.se"
+
+
+def _clean_location_value(raw_value: str) -> str | None:
+    if not raw_value:
+        return None
+    cleaned = re.sub(r"\s+", " ", raw_value).strip(" ,")
+    return cleaned or None
+
+
+def _extract_location(soup: BeautifulSoup) -> str:
+    selector_candidates = [
+        ".header__fact--location",
+        ".header__location",
+        ".job-location",
+        "[data-testid='job-location']",
+    ]
+
+    for selector in selector_candidates:
+        element = soup.select_one(selector)
+        if element:
+            location = _clean_location_value(element.get_text(" ", strip=True))
+            if location:
+                break
+    else:
+        location = None
+
+    if not location:
+        for ld_json in soup.find_all("script", type="application/ld+json"):
+            try:
+                payload = json.loads(ld_json.string or "{}")
+            except json.JSONDecodeError:
+                continue
+
+            objects = payload if isinstance(payload, list) else [payload]
+            for obj in objects:
+                if not isinstance(obj, dict):
+                    continue
+
+                job_location = obj.get("jobLocation")
+                if isinstance(job_location, list):
+                    job_location = job_location[0] if job_location else {}
+                if not isinstance(job_location, dict):
+                    continue
+
+                address = job_location.get("address", {})
+                if not isinstance(address, dict):
+                    continue
+
+                locality = _clean_location_value(address.get("addressLocality") or "")
+                region = _clean_location_value(address.get("addressRegion") or "")
+                country = _clean_location_value(address.get("addressCountry") or "")
+
+                parts = [part for part in [locality, region, country] if part]
+                if parts:
+                    location = ", ".join(parts)
+                    break
+
+            if location:
+                break
+
+    if not location:
+        return "Sweden"
+
+    normalized = location.lower()
+    if "sweden" not in normalized and "sverige" not in normalized:
+        location = f"{location}, Sweden"
+
+    return location
 
 
 def insert_jobs():
@@ -103,6 +172,8 @@ def insert_jobs():
                     logger.warning(f"Skipping job with missing fields at {job_url}")
                     continue
                 match = re.search(r"\d{4}-\d{2}-\d{2}", soup.get_text())
+                location = _extract_location(soup)
+                nuts1, nuts2, nuts3 = map_nuts_labels(location, "SE")
 
                 jobs.append(
                     Job(
@@ -110,8 +181,11 @@ def insert_jobs():
                         description=description,
                         experience_level=None,
                         type=None,
-                        location="Sweden",
+                        location=location,
                         location_code="SE",
+                        nuts1=nuts1,
+                        nuts2=nuts2,
+                        nuts3=nuts3,
                         upload_date=match.group(0) if match else None,
                         source=SOURCE,
                         source_id=int(job_url.split("-")[-1]),
@@ -168,6 +242,10 @@ def insert_jobs():
                 "experience_level",
                 "type",
                 "location",
+                "location_code",
+                "nuts1",
+                "nuts2",
+                "nuts3",
                 "upload_date",
             ],
             unique_fields=["source", "source_id"],
