@@ -6,6 +6,7 @@ import pandas as pd
 import re
 
 from api.tasks._helpers import get_skills_from_dataframe, get_occupations_from_dataframe
+from api.tasks._nuts_mapper import map_nuts_labels
 from api.management.commands.initdb import BATCH_SIZE
 from api.models import Job, JobSkill, JobOccupation
 
@@ -20,6 +21,16 @@ COUNTRY_MAP = {
     "jobbguru.se": "Sweden",
     "jobbland.se": "Sweden",
     "jobs.de": "Germany",
+    "jobmedic.co.uk": "UK",
+}
+
+COUNTRY_CODE_MAP = {
+    "kariera.gr": "EL",
+    "kariera.fr": "FR",
+    "lesjeudis.com": "FR",
+    "jobbguru.se": "SE",
+    "jobbland.se": "SE",
+    "jobs.de": "DE",
     "jobmedic.co.uk": "UK",
 }
 
@@ -66,17 +77,30 @@ def insert_jobs():
             df.dropna(subset=["title", "description"], inplace=True)
 
             # Regex-like to take only the + domain part from https://
-            df["source"] = df["source"].str.replace("https://", "").str.replace("www.", "")
+            df["source"] = (
+                df["source"]
+                .str.replace("https://", "", regex=False)
+                .str.replace("www.", "", regex=False)
+            )
 
             # Make column country
             df["country"] = df["source"].map(COUNTRY_MAP)
+            df["location_code"] = df["source"].map(COUNTRY_CODE_MAP)
 
             # Drop where country is None
             df.dropna(subset=["country"], inplace=True)
 
             # create location location + country
+            df["location"] = df["location"].fillna("").str.strip()
+            df["location"] = (df["location"] + ", " + df["country"]).str.strip()
+            df["location"] = df["location"].str.replace(r"^,\s*", "", regex=True)
 
-            df["location"] = df["location"] + ", " + df["country"]
+            df[["nuts1", "nuts2", "nuts3"]] = df.apply(
+                lambda row: pd.Series(
+                    map_nuts_labels(row["location"], row["location_code"])
+                ),
+                axis=1,
+            )
 
             # Drop the 'country' column
             df.drop(columns=["country"], inplace=True)
@@ -100,6 +124,10 @@ def insert_jobs():
                             title=row["title"],
                             description=row["description"],
                             location=row["location"],
+                            location_code=row["location_code"],
+                            nuts1=row["nuts1"],
+                            nuts2=row["nuts2"],
+                            nuts3=row["nuts3"],
                             upload_date=row["upload_date"],
                             experience_level=row["minimum_level"],
                             type=row["job_type"],
@@ -114,6 +142,10 @@ def insert_jobs():
                         "title",
                         "description",
                         "location",
+                        "location_code",
+                        "nuts1",
+                        "nuts2",
+                        "nuts3",
                         "upload_date",
                         "experience_level",
                         "type",

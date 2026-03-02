@@ -11,6 +11,10 @@ from api.tasks._helpers import (
     get_skills_from_iterable,
     get_occupations_from_iterable,
 )
+from api.tasks._nuts_mapper import (
+    infer_country_code_from_location,
+    map_nuts_labels,
+)
 from api.models import Job, Organization, OrganizationSkill, JobSkill, JobOccupation
 
 
@@ -66,11 +70,19 @@ def _create_client() -> (
         else:
             organization_id = None
 
+        location = job_dict.get("formattedLocation", "")
+        location_code = infer_country_code_from_location(location)
+        nuts1, nuts2, nuts3 = map_nuts_labels(location, location_code)
+
         return Job(
             organization_id=organization_id,
             title=job_dict["title"],
             description=job_dict["description"]["text"],
-            location=job_dict["formattedLocation"],
+            location=location,
+            location_code=location_code,
+            nuts1=nuts1,
+            nuts2=nuts2,
+            nuts3=nuts3,
             upload_date=datetime.datetime.fromtimestamp(
                 job_dict["listedAt"] / 1000  # ms to s
             ).strftime("%Y-%m-%d"),
