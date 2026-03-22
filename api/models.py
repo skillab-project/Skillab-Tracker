@@ -653,6 +653,107 @@ class Profile(models.Model):
     occupation = models.CharField(
         null=True, blank=True, max_length=16384, help_text="Occupation of the user."
     )
+    city = models.CharField(
+        null=True,
+        blank=True,
+        max_length=255,
+        help_text="City of the user from Revelio profile data.",
+    )
+    company = models.CharField(
+        null=True,
+        blank=True,
+        max_length=2048,
+        help_text="Company of the user from Revelio profile data.",
+    )
+    country = models.CharField(
+        null=True,
+        blank=True,
+        max_length=255,
+        help_text="Country from the Revelio profile record.",
+    )
+    degree = models.CharField(
+        null=True,
+        blank=True,
+        max_length=1024,
+        help_text="Degree from Revelio education data.",
+    )
+    description = models.TextField(
+        null=True,
+        blank=True,
+        help_text="Description from the Revelio profile record.",
+    )
+    ethnicity_predicted = models.CharField(
+        null=True,
+        blank=True,
+        max_length=255,
+        help_text="Predicted ethnicity from Revelio profile data.",
+    )
+    highest_degree = models.CharField(
+        null=True,
+        blank=True,
+        max_length=255,
+        help_text="Highest degree from Revelio profile data.",
+    )
+    region = models.CharField(
+        null=True,
+        blank=True,
+        max_length=255,
+        help_text="Region from the Revelio profile record.",
+    )
+    sex_predicted = models.CharField(
+        null=True,
+        blank=True,
+        max_length=255,
+        help_text="Predicted sex from Revelio profile data.",
+    )
+    user_country = models.CharField(
+        null=True,
+        blank=True,
+        max_length=255,
+        help_text="User country from Revelio profile data.",
+    )
+    user_location = models.CharField(
+        null=True,
+        blank=True,
+        max_length=16384,
+        help_text="User location from Revelio profile data.",
+    )
+    startdate = models.CharField(
+        null=True,
+        blank=True,
+        max_length=255,
+        help_text="Start date from the Revelio profile record.",
+    )
+    university_name = models.CharField(
+        null=True,
+        blank=True,
+        max_length=2048,
+        help_text="University name from Revelio profile data.",
+    )
+    university_raw = models.CharField(
+        null=True,
+        blank=True,
+        max_length=2048,
+        help_text="Raw university value from Revelio profile data.",
+    )
+    university_country = models.CharField(
+        null=True,
+        blank=True,
+        max_length=255,
+        help_text="University country from Revelio profile data.",
+    )
+    university_location = models.CharField(
+        null=True,
+        blank=True,
+        max_length=2048,
+        help_text="University location from Revelio profile data.",
+    )
+    ultimate_parent_school_name = models.CharField(
+        null=True,
+        blank=True,
+        max_length=2048,
+        help_text="Ultimate parent school name from Revelio profile data.",
+    )
     url = models.URLField(
         null=True,
         blank=True,

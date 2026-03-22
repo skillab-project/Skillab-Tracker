@@ -1,0 +1,48 @@
+from pathlib import Path
+
+from django.core.management.base import BaseCommand, CommandError
+
+from api.tasks.revelio import import_profiles
+
+
+class Command(BaseCommand):
+    help = "Import Revelio profiles into the tracker with upsert on (source, source_id)."
+
+    def add_arguments(self, parser):
+        parser.add_argument("file_path", type=str, help="Path to the Revelio JSON file.")
+        parser.add_argument(
+            "--batch-size",
+            type=int,
+            default=1000,
+            help="Number of rows to upsert per batch.",
+        )
+        parser.add_argument(
+            "--limit",
+            type=int,
+            default=None,
+            help="Optional row limit for dry runs or partial imports.",
+        )
+        parser.add_argument(
+            "--extract-skills",
+            action="store_true",
+            help="Also extract ESCO skills from content for each imported batch.",
+        )
+
+    def handle(self, *args, **options):
+        file_path = Path(options["file_path"])
+        if not file_path.exists():
+            raise CommandError(f"File not found: {file_path}")
+
+        result = import_profiles(
+            file_path=file_path,
+            batch_size=options["batch_size"],
+            limit=options["limit"],
+            extract_skills=options["extract_skills"],
+        )
+
+        self.stdout.write(
+            self.style.SUCCESS(
+                "Imported Revelio profiles. "
+                f"processed={result['processed']} skipped={result['skipped']}"
+            )
+        )
