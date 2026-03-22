@@ -83,6 +83,7 @@ services:
     volumes:
       - ./tasks.log:/app/tasks.log
       - ./.env:/app/.env
+      - ./imports:/imports:ro
     restart: always
     networks:
       - skill_extractor_network
