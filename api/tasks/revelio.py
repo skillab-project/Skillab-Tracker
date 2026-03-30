@@ -64,7 +64,9 @@ def iter_revelio_rows(
     buffer = ""
     started = False
 
-    with Path(file_path).open("r", encoding="utf-8") as file:
+    # Revelio dumps may contain a few non-UTF-8 bytes inside otherwise valid text.
+    # Replace undecodable bytes so the import can continue instead of aborting mid-run.
+    with Path(file_path).open("r", encoding="utf-8", errors="replace") as file:
         while True:
             chunk = file.read(chunk_size)
             if chunk:
