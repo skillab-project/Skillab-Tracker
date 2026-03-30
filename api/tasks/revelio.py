@@ -45,7 +45,8 @@ def _clean_value(value):
     if value is None:
         return None
     if isinstance(value, str):
-        value = value.strip()
+        # PostgreSQL rejects text values containing NUL bytes.
+        value = value.replace("\x00", "").strip()
         return value or None
     return value
 
