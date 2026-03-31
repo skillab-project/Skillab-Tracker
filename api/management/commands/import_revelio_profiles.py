@@ -23,6 +23,12 @@ class Command(BaseCommand):
             help="Optional row limit for dry runs or partial imports.",
         )
         parser.add_argument(
+            "--start-at",
+            type=int,
+            default=0,
+            help="Skip this many rows from the start of the Revelio file before importing.",
+        )
+        parser.add_argument(
             "--extract-skills",
             action="store_true",
             help="Also extract ESCO skills from content for each imported batch.",
@@ -37,6 +43,7 @@ class Command(BaseCommand):
             file_path=file_path,
             batch_size=options["batch_size"],
             limit=options["limit"],
+            start_at=options["start_at"],
             extract_skills=options["extract_skills"],
         )
 
