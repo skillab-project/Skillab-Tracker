@@ -182,15 +182,21 @@ def import_profiles(
     file_path: str | Path,
     batch_size: int = DEFAULT_BATCH_SIZE,
     limit: Optional[int] = None,
+    start_at: int = 0,
     extract_skills: bool = False,
 ) -> Dict[str, int]:
     logger.info("Starting Revelio profile import from %s", file_path)
 
     imported = 0
     skipped = 0
+    seen = 0
     batch: List[Dict] = []
 
     for row in iter_revelio_rows(file_path):
+        seen += 1
+        if seen <= start_at:
+            continue
+
         profile_kwargs = _profile_kwargs_from_row(row)
         if profile_kwargs is None:
             skipped += 1
@@ -216,7 +222,9 @@ def import_profiles(
         imported += len(batch)
 
     logger.info(
-        "Finished Revelio import. Processed=%s skipped=%s extract_skills=%s",
+        "Finished Revelio import. start_at=%s seen=%s processed=%s skipped=%s extract_skills=%s",
+        start_at,
+        seen,
         imported,
         skipped,
         extract_skills,
