@@ -63,12 +63,9 @@ def iter_revelio_rows(
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     resume_offset: int = 0,
 ) -> Iterator[Tuple[Dict, int]]:
+    decoder = json.JSONDecoder()
     buffer = b""
     started = resume_offset > 0
-    inside_string = False
-    escape = False
-    object_depth = 0
-    object_start_index: Optional[int] = None
 
     with Path(file_path).open("rb") as file:
         if resume_offset:
@@ -95,70 +92,40 @@ def iter_revelio_rows(
                 buffer = buffer[array_start + 1 :]
                 started = True
 
+            buffer_text = buffer.decode("latin-1")
             while index < len(buffer):
-                if object_start_index is None:
-                    while index < len(buffer) and buffer[index] in b" \t\r\n,":
-                        index += 1
-
-                    if index >= len(buffer):
-                        break
-
-                    if buffer[index] == ord("]"):
-                        trailing = buffer[index + 1 :].strip()
-                        if trailing:
-                            raise ValueError(
-                                "Unexpected trailing JSON content in Revelio file."
-                            )
-                        return
-
-                    if buffer[index] != ord("{"):
-                        raise ValueError("Unexpected Revelio JSON content before object.")
-
-                    object_start_index = index
-                    object_depth = 1
-                    inside_string = False
-                    escape = False
+                while index < len(buffer) and buffer[index] in b" \t\r\n,":
                     index += 1
-                    continue
 
-                current = buffer[index]
+                if index >= len(buffer):
+                    break
 
-                if inside_string:
-                    if escape:
-                        escape = False
-                    elif current == ord("\\"):
-                        escape = True
-                    elif current == ord('"'):
-                        inside_string = False
-                else:
-                    if current == ord('"'):
-                        inside_string = True
-                    elif current == ord("{"):
-                        object_depth += 1
-                    elif current == ord("}"):
-                        object_depth -= 1
-                        if object_depth == 0:
-                            row_bytes = bytes(buffer[object_start_index : index + 1])
-                            row = json.loads(row_bytes.decode("utf-8", errors="replace"))
-                            next_offset = buffer_offset + index + 1
+                if buffer[index] == ord("]"):
+                    trailing = buffer[index + 1 :].strip()
+                    if trailing:
+                        raise ValueError("Unexpected trailing JSON content in Revelio file.")
+                    return
 
-                            buffer = buffer[index + 1 :]
-                            buffer_offset = next_offset
-                            index = 0
-                            object_start_index = None
+                try:
+                    _, end = decoder.raw_decode(buffer_text, index)
+                except json.JSONDecodeError:
+                    break
 
-                            yield row, next_offset
-                            continue
+                row_bytes = bytes(buffer[index:end])
+                row = json.loads(row_bytes.decode("utf-8", errors="replace"))
+                next_offset = buffer_offset + end
 
-                index += 1
+                buffer = buffer[end:]
+                buffer_offset = next_offset
+                index = 0
 
-            if object_start_index is None and index > 0:
+                yield row, next_offset
+
+                buffer_text = buffer.decode("latin-1")
+
+            if index > 0:
                 buffer = buffer[index:]
                 buffer_offset += index
-            elif object_start_index not in (None, 0):
-                buffer = buffer[object_start_index:]
-                buffer_offset += object_start_index
-                object_start_index = 0
 
             if not chunk:
                 if buffer.strip().strip(b"[]"):
