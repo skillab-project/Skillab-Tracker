@@ -29,6 +29,17 @@ class Command(BaseCommand):
             help="Skip this many rows from the start of the Revelio file before importing.",
         )
         parser.add_argument(
+            "--checkpoint-file",
+            type=str,
+            default=None,
+            help="Optional checkpoint file used to persist resume state between runs.",
+        )
+        parser.add_argument(
+            "--resume",
+            action="store_true",
+            help="Resume from the checkpoint file instead of starting a new run.",
+        )
+        parser.add_argument(
             "--extract-skills",
             action="store_true",
             help="Also extract ESCO skills from content for each imported batch.",
@@ -44,6 +55,8 @@ class Command(BaseCommand):
             batch_size=options["batch_size"],
             limit=options["limit"],
             start_at=options["start_at"],
+            checkpoint_file=options["checkpoint_file"],
+            resume=options["resume"],
             extract_skills=options["extract_skills"],
         )
 

@@ -1,7 +1,7 @@
 import json
 import logging
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional
+from typing import Dict, Iterator, List, Optional, Tuple
 
 from django.db import transaction
 
@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 SOURCE = "revelio"
 DEFAULT_BATCH_SIZE = 1000
 DEFAULT_CHUNK_SIZE = 1024 * 1024
+CHECKPOINT_VERSION = 1
 
 PROFILE_UPDATE_FIELDS = [
     "full_name",
@@ -58,15 +59,23 @@ def _skip_json_array_separators(buffer: str, index: int) -> int:
 
 
 def iter_revelio_rows(
-    file_path: str | Path, chunk_size: int = DEFAULT_CHUNK_SIZE
-) -> Iterator[Dict]:
-    decoder = json.JSONDecoder()
-    buffer = ""
-    started = False
+    file_path: str | Path,
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    resume_offset: int = 0,
+) -> Iterator[Tuple[Dict, int]]:
+    buffer = b""
+    started = resume_offset > 0
+    inside_string = False
+    escape = False
+    object_depth = 0
+    object_start_index: Optional[int] = None
 
-    # Revelio dumps may contain a few non-UTF-8 bytes inside otherwise valid text.
-    # Replace undecodable bytes so the import can continue instead of aborting mid-run.
-    with Path(file_path).open("r", encoding="utf-8", errors="replace") as file:
+    with Path(file_path).open("rb") as file:
+        if resume_offset:
+            file.seek(resume_offset)
+
+        buffer_offset = file.tell()
+
         while True:
             chunk = file.read(chunk_size)
             if chunk:
@@ -74,31 +83,138 @@ def iter_revelio_rows(
 
             index = 0
             if not started:
-                index = buffer.find("[")
-                if index == -1:
+                array_start = buffer.find(b"[")
+                if array_start == -1:
                     if chunk:
+                        buffer_offset += len(buffer)
+                        buffer = b""
                         continue
                     raise ValueError("Revelio JSON file does not start with an array.")
-                index += 1
+
+                buffer_offset += array_start + 1
+                buffer = buffer[array_start + 1 :]
                 started = True
 
-            index = _skip_json_array_separators(buffer, index)
-
             while index < len(buffer):
-                try:
-                    row, end = decoder.raw_decode(buffer, index)
-                except json.JSONDecodeError:
-                    break
+                if object_start_index is None:
+                    while index < len(buffer) and buffer[index] in b" \t\r\n,":
+                        index += 1
 
-                yield row
-                index = _skip_json_array_separators(buffer, end)
+                    if index >= len(buffer):
+                        break
 
-            buffer = buffer[index:]
+                    if buffer[index] == ord("]"):
+                        trailing = buffer[index + 1 :].strip()
+                        if trailing:
+                            raise ValueError(
+                                "Unexpected trailing JSON content in Revelio file."
+                            )
+                        return
+
+                    if buffer[index] != ord("{"):
+                        raise ValueError("Unexpected Revelio JSON content before object.")
+
+                    object_start_index = index
+                    object_depth = 1
+                    inside_string = False
+                    escape = False
+                    index += 1
+                    continue
+
+                current = buffer[index]
+
+                if inside_string:
+                    if escape:
+                        escape = False
+                    elif current == ord("\\"):
+                        escape = True
+                    elif current == ord('"'):
+                        inside_string = False
+                else:
+                    if current == ord('"'):
+                        inside_string = True
+                    elif current == ord("{"):
+                        object_depth += 1
+                    elif current == ord("}"):
+                        object_depth -= 1
+                        if object_depth == 0:
+                            row_bytes = bytes(buffer[object_start_index : index + 1])
+                            row = json.loads(row_bytes.decode("utf-8", errors="replace"))
+                            next_offset = buffer_offset + index + 1
+
+                            buffer = buffer[index + 1 :]
+                            buffer_offset = next_offset
+                            index = 0
+                            object_start_index = None
+
+                            yield row, next_offset
+                            continue
+
+                index += 1
+
+            if object_start_index is None and index > 0:
+                buffer = buffer[index:]
+                buffer_offset += index
+            elif object_start_index not in (None, 0):
+                buffer = buffer[object_start_index:]
+                buffer_offset += object_start_index
+                object_start_index = 0
 
             if not chunk:
-                if buffer.strip().strip("[]"):
+                if buffer.strip().strip(b"[]"):
                     raise ValueError("Unexpected trailing JSON content in Revelio file.")
                 break
+
+
+def _load_checkpoint(
+    checkpoint_file: Path, file_path: Path
+) -> Tuple[int, int, int, int, bool]:
+    if not checkpoint_file.exists():
+        return 0, 0, 0, 0, False
+
+    data = json.loads(checkpoint_file.read_text(encoding="utf-8"))
+    if data.get("version") != CHECKPOINT_VERSION:
+        raise ValueError("Unsupported Revelio checkpoint version.")
+    if data.get("file_path") not in (None, str(file_path)):
+        raise ValueError("Checkpoint file does not match the requested Revelio file.")
+
+    return (
+        int(data.get("resume_offset", 0)),
+        int(data.get("seen", 0)),
+        int(data.get("processed", 0)),
+        int(data.get("skipped", 0)),
+        bool(data.get("completed", False)),
+    )
+
+
+def _write_checkpoint(
+    checkpoint_file: Path,
+    file_path: Path,
+    resume_offset: int,
+    seen: int,
+    processed: int,
+    skipped: int,
+    completed: bool,
+) -> None:
+    checkpoint_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp_file = checkpoint_file.with_name(f"{checkpoint_file.name}.tmp")
+    tmp_file.write_text(
+        json.dumps(
+            {
+                "version": CHECKPOINT_VERSION,
+                "file_path": str(file_path),
+                "resume_offset": resume_offset,
+                "seen": seen,
+                "processed": processed,
+                "skipped": skipped,
+                "completed": completed,
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    tmp_file.replace(checkpoint_file)
 
 
 def _profile_kwargs_from_row(row: Dict) -> Optional[Dict]:
@@ -183,31 +299,87 @@ def import_profiles(
     batch_size: int = DEFAULT_BATCH_SIZE,
     limit: Optional[int] = None,
     start_at: int = 0,
+    checkpoint_file: str | Path | None = None,
+    resume: bool = False,
     extract_skills: bool = False,
 ) -> Dict[str, int]:
-    logger.info("Starting Revelio profile import from %s", file_path)
+    file_path = Path(file_path)
+    checkpoint_path = Path(checkpoint_file) if checkpoint_file is not None else None
+
+    if resume and checkpoint_path is None:
+        raise ValueError("Resume requires a checkpoint file.")
+
+    resume_offset = 0
+    resume_seen = 0
+    resume_processed = 0
+    resume_skipped = 0
+    resume_completed = False
+
+    if resume and checkpoint_path is not None:
+        (
+            resume_offset,
+            resume_seen,
+            resume_processed,
+            resume_skipped,
+            resume_completed,
+        ) = _load_checkpoint(checkpoint_path, file_path)
+
+    if resume_completed:
+        logger.info(
+            "Revelio import already completed according to %s; nothing to do.",
+            checkpoint_path,
+        )
+        return {"processed": 0, "skipped": 0}
+
+    if resume and resume_offset:
+        logger.info(
+            "Resuming Revelio import from checkpoint %s at offset=%s seen=%s processed=%s skipped=%s",
+            checkpoint_path,
+            resume_offset,
+            resume_seen,
+            resume_processed,
+            resume_skipped,
+        )
+    else:
+        logger.info("Starting Revelio profile import from %s", file_path)
 
     imported = 0
     skipped = 0
     seen = 0
     batch: List[Dict] = []
+    batch_end_offset = resume_offset
 
-    for row in iter_revelio_rows(file_path):
+    row_iterator = iter_revelio_rows(file_path, resume_offset=resume_offset)
+
+    for row, next_offset in row_iterator:
         seen += 1
         if seen <= start_at:
+            batch_end_offset = next_offset
             continue
 
         profile_kwargs = _profile_kwargs_from_row(row)
         if profile_kwargs is None:
             skipped += 1
+            batch_end_offset = next_offset
             continue
 
         batch.append(profile_kwargs)
+        batch_end_offset = next_offset
 
         if len(batch) >= batch_size:
             _upsert_batch(batch, extract_skills=extract_skills)
             imported += len(batch)
             logger.info("Revelio import progress: %s profiles processed", imported)
+            if checkpoint_path is not None:
+                _write_checkpoint(
+                    checkpoint_path,
+                    file_path=file_path,
+                    resume_offset=batch_end_offset,
+                    seen=resume_seen + seen,
+                    processed=resume_processed + imported,
+                    skipped=resume_skipped + skipped,
+                    completed=False,
+                )
             batch.clear()
 
             if limit is not None and imported >= limit:
@@ -220,13 +392,35 @@ def import_profiles(
     if batch:
         _upsert_batch(batch, extract_skills=extract_skills)
         imported += len(batch)
+        if checkpoint_path is not None:
+            _write_checkpoint(
+                checkpoint_path,
+                file_path=file_path,
+                resume_offset=batch_end_offset,
+                seen=resume_seen + seen,
+                processed=resume_processed + imported,
+                skipped=resume_skipped + skipped,
+                completed=False,
+            )
+
+    if checkpoint_path is not None:
+        _write_checkpoint(
+            checkpoint_path,
+            file_path=file_path,
+            resume_offset=batch_end_offset,
+            seen=resume_seen + seen,
+            processed=resume_processed + imported,
+            skipped=resume_skipped + skipped,
+            completed=limit is None,
+        )
 
     logger.info(
-        "Finished Revelio import. start_at=%s seen=%s processed=%s skipped=%s extract_skills=%s",
+        "Finished Revelio import. start_at=%s resume_offset=%s seen=%s processed=%s skipped=%s extract_skills=%s",
         start_at,
-        seen,
-        imported,
-        skipped,
+        resume_offset,
+        resume_seen + seen,
+        resume_processed + imported,
+        resume_skipped + skipped,
         extract_skills,
     )
 
