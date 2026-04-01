@@ -58,11 +58,11 @@ def _skip_json_array_separators(buffer: str, index: int) -> int:
     return index
 
 
-def iter_revelio_rows(
+def _iter_revelio_row_payloads(
     file_path: str | Path,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     resume_offset: int = 0,
-) -> Iterator[Tuple[Dict, int]]:
+) -> Iterator[Tuple[bytes, int]]:
     decoder = json.JSONDecoder()
     buffer = b""
     started = resume_offset > 0
@@ -112,14 +112,13 @@ def iter_revelio_rows(
                     break
 
                 row_bytes = bytes(buffer[index:end])
-                row = json.loads(row_bytes.decode("utf-8", errors="replace"))
                 next_offset = buffer_offset + end
 
                 buffer = buffer[end:]
                 buffer_offset = next_offset
                 index = 0
 
-                yield row, next_offset
+                yield row_bytes, next_offset
 
                 buffer_text = buffer.decode("latin-1")
 
@@ -131,6 +130,18 @@ def iter_revelio_rows(
                 if buffer.strip().strip(b"[]"):
                     raise ValueError("Unexpected trailing JSON content in Revelio file.")
                 break
+
+
+def iter_revelio_rows(
+    file_path: str | Path,
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    resume_offset: int = 0,
+) -> Iterator[Tuple[Dict, int]]:
+    for row_bytes, next_offset in _iter_revelio_row_payloads(
+        file_path, chunk_size=chunk_size, resume_offset=resume_offset
+    ):
+        row = json.loads(row_bytes.decode("utf-8", errors="replace"))
+        yield row, next_offset
 
 
 def _load_checkpoint(
@@ -182,6 +193,15 @@ def _write_checkpoint(
         encoding="utf-8",
     )
     tmp_file.replace(checkpoint_file)
+
+
+def _skip_resume_row(file_path: Path, resume_offset: int) -> Optional[int]:
+    row_iterator = _iter_revelio_row_payloads(file_path, resume_offset=resume_offset)
+    try:
+        _, next_offset = next(row_iterator)
+    except StopIteration:
+        return None
+    return next_offset
 
 
 def _profile_kwargs_from_row(row: Dict) -> Optional[Dict]:
@@ -268,6 +288,7 @@ def import_profiles(
     start_at: int = 0,
     checkpoint_file: str | Path | None = None,
     resume: bool = False,
+    skip_current_on_resume: bool = False,
     extract_skills: bool = False,
 ) -> Dict[str, int]:
     file_path = Path(file_path)
@@ -297,6 +318,48 @@ def import_profiles(
             checkpoint_path,
         )
         return {"processed": 0, "skipped": 0}
+
+    if skip_current_on_resume:
+        if checkpoint_path is None or not resume:
+            raise ValueError("Skipping the current row requires both --resume and a checkpoint file.")
+        if resume_offset:
+            skipped_offset = resume_offset
+            next_offset = _skip_resume_row(file_path, resume_offset)
+            resume_seen += 1
+            resume_skipped += 1
+            if next_offset is None:
+                _write_checkpoint(
+                    checkpoint_path,
+                    file_path=file_path,
+                    resume_offset=resume_offset,
+                    seen=resume_seen,
+                    processed=resume_processed,
+                    skipped=resume_skipped,
+                    completed=True,
+                )
+                logger.warning(
+                    "Skipped the final Revelio row at offset=%s; checkpoint marked as completed.",
+                    skipped_offset,
+                )
+                return {"processed": 0, "skipped": 1}
+
+            resume_offset = next_offset
+            _write_checkpoint(
+                checkpoint_path,
+                file_path=file_path,
+                resume_offset=resume_offset,
+                seen=resume_seen,
+                processed=resume_processed,
+                skipped=resume_skipped,
+                completed=False,
+            )
+            logger.warning(
+                "Skipped problematic Revelio row at offset=%s; resuming from offset=%s seen=%s skipped=%s",
+                skipped_offset,
+                resume_offset,
+                resume_seen,
+                resume_skipped,
+            )
 
     if resume and resume_offset:
         logger.info(
