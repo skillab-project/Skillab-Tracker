@@ -40,6 +40,11 @@ class Command(BaseCommand):
             help="Resume from the checkpoint file instead of starting a new run.",
         )
         parser.add_argument(
+            "--skip-current-on-resume",
+            action="store_true",
+            help="When resuming from a checkpoint, skip the current row and continue from the next one.",
+        )
+        parser.add_argument(
             "--extract-skills",
             action="store_true",
             help="Also extract ESCO skills from content for each imported batch.",
@@ -57,6 +62,7 @@ class Command(BaseCommand):
             start_at=options["start_at"],
             checkpoint_file=options["checkpoint_file"],
             resume=options["resume"],
+            skip_current_on_resume=options["skip_current_on_resume"],
             extract_skills=options["extract_skills"],
         )
 
