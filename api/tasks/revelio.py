@@ -195,13 +195,71 @@ def _write_checkpoint(
     tmp_file.replace(checkpoint_file)
 
 
-def _skip_resume_row(file_path: Path, resume_offset: int) -> Optional[int]:
-    row_iterator = _iter_revelio_row_payloads(file_path, resume_offset=resume_offset)
-    try:
-        _, next_offset = next(row_iterator)
-    except StopIteration:
-        return None
-    return next_offset
+def _skip_resume_row(
+    file_path: Path,
+    resume_offset: int,
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+) -> Optional[int]:
+    with file_path.open("rb") as file:
+        file.seek(resume_offset)
+
+        # Resume offsets point to the byte immediately after the last
+        # successfully processed row, so skip separators until the current
+        # top-level row starts.
+        row_start = None
+        while True:
+            byte = file.read(1)
+            if not byte:
+                return None
+            if byte in b" \t\r\n,":
+                continue
+            if byte == b"]":
+                return None
+            row_start = byte[0]
+            break
+
+        if row_start not in (ord("{"), ord("[")):
+            raise ValueError(
+                f"Unexpected Revelio JSON token while skipping row at offset={resume_offset}: {chr(row_start)!r}"
+            )
+
+        depth = 1
+        in_string = False
+        escape = False
+
+        while depth > 0:
+            chunk = file.read(chunk_size)
+            if not chunk:
+                raise ValueError(
+                    f"Unexpected EOF while skipping Revelio row at offset={resume_offset}."
+                )
+
+            for index, byte in enumerate(chunk):
+                if in_string:
+                    if escape:
+                        escape = False
+                    elif byte == ord("\\"):
+                        escape = True
+                    elif byte == ord('"'):
+                        in_string = False
+                    continue
+
+                if byte == ord('"'):
+                    in_string = True
+                elif byte in (ord("{"), ord("[")):
+                    depth += 1
+                elif byte in (ord("}"), ord("]")):
+                    depth -= 1
+                    if depth == 0:
+                        # Match checkpoint semantics used by the main importer:
+                        # store the byte offset immediately after the current
+                        # row payload, before any following separators.
+                        unread = len(chunk) - (index + 1)
+                        if unread:
+                            file.seek(-unread, 1)
+                        return file.tell()
+
+        return file.tell()
 
 
 def _profile_kwargs_from_row(row: Dict) -> Optional[Dict]:
