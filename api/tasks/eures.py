@@ -68,8 +68,18 @@ def _flatten_strings(value: Any) -> List[str]:
 
     if isinstance(value, str):
         cleaned = value.strip()
-        if cleaned:
-            results.append(cleaned)
+        if not cleaned:
+            return results
+
+        if cleaned[0] in "[{" and cleaned[-1] in "]}":
+            try:
+                parsed = json.loads(cleaned)
+            except json.JSONDecodeError:
+                parsed = None
+            if parsed is not None:
+                return _flatten_strings(parsed)
+
+        results.append(cleaned)
         return results
 
     if isinstance(value, dict):
