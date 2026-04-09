@@ -215,6 +215,9 @@ def _resolve_uri_or_label(
     if not cleaned:
         return None
 
+    if cleaned in valid_ids:
+        return cleaned
+
     if cleaned.startswith(uri_prefix):
         return cleaned if cleaned in valid_ids else None
 
