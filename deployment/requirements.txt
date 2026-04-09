@@ -4,6 +4,7 @@ django-ninja
 django-q2
 django-postgres-copy
 pandas
+pyarrow
 beautifulsoup4
 requests
 PyPDF2

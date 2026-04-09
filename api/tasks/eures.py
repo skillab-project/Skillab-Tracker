@@ -1,0 +1,642 @@
+import json
+import logging
+import re
+import unicodedata
+from datetime import date
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+from django.db import transaction
+
+from api.models import EscoSkill, IscoOccupation, Job, JobOccupation, JobSkill
+from api.tasks._helpers import get_skills_from_iterable
+from api.tasks._nuts_mapper import map_nuts_labels
+
+
+logger = logging.getLogger(__name__)
+
+SOURCE = "eures"
+CHECKPOINT_VERSION = 1
+DEFAULT_BATCH_SIZE = 1000
+SKILL_URI_PREFIX = "http://data.europa.eu/esco/skill/"
+OCCUPATION_URI_PREFIX = "http://data.europa.eu/esco/occupation/"
+UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
+
+PARQUET_COLUMNS = [
+    "euresId",
+    "profile_title",
+    "profile_description",
+    "profile_contractType",
+    "profile_workSchedule",
+    "updateDate",
+    "profile_addresses",
+    "profile_skills",
+    "profile_jobCategories",
+    "profile_experiences",
+]
+
+JOB_UPDATE_FIELDS = [
+    "title",
+    "description",
+    "experience_level",
+    "type",
+    "location",
+    "location_code",
+    "nuts1",
+    "nuts2",
+    "nuts3",
+    "upload_date",
+]
+
+
+def _normalize_label(value: str) -> str:
+    normalized = unicodedata.normalize("NFKD", value or "")
+    normalized = "".join(ch for ch in normalized if not unicodedata.combining(ch))
+    normalized = normalized.lower().strip()
+    normalized = re.sub(r"\s+", " ", normalized)
+    return normalized
+
+
+def _flatten_strings(value: Any) -> List[str]:
+    results: List[str] = []
+
+    if value is None:
+        return results
+
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if cleaned:
+            results.append(cleaned)
+        return results
+
+    if isinstance(value, dict):
+        for nested in value.values():
+            results.extend(_flatten_strings(nested))
+        return results
+
+    if isinstance(value, (list, tuple, set)):
+        for nested in value:
+            results.extend(_flatten_strings(nested))
+        return results
+
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        results.append(str(value))
+
+    return results
+
+
+def _first_nonempty_string(value: Any) -> Optional[str]:
+    for item in _flatten_strings(value):
+        if item:
+            return item
+    return None
+
+
+def _parse_date(value: Any) -> Optional[date]:
+    for item in _flatten_strings(value):
+        match = DATE_RE.search(item)
+        if not match:
+            continue
+        try:
+            return date.fromisoformat(match.group(1))
+        except ValueError:
+            continue
+    return None
+
+
+def _coerce_source_id(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(int(value))
+
+    return _first_nonempty_string(value)
+
+
+def _extract_address(value: Any) -> Dict[str, str]:
+    candidates: List[Dict[str, Any]] = []
+    if isinstance(value, dict):
+        candidates = [value]
+    elif isinstance(value, list):
+        candidates = [item for item in value if isinstance(item, dict)]
+
+    for candidate in candidates:
+        if any(
+            candidate.get(key)
+            for key in ("countryCode", "regionCode", "city", "addressLine")
+        ):
+            return {
+                "country_code": (candidate.get("countryCode") or "").strip(),
+                "region_code": (candidate.get("regionCode") or "").strip(),
+                "city": (candidate.get("city") or "").strip(),
+                "address_line": (candidate.get("addressLine") or "").strip(),
+                "postal_code": (candidate.get("postalCode") or "").strip(),
+            }
+
+    return {
+        "country_code": "",
+        "region_code": "",
+        "city": "",
+        "address_line": "",
+        "postal_code": "",
+    }
+
+
+def _format_location(address: Dict[str, str]) -> Optional[str]:
+    parts = [
+        part
+        for part in [address.get("city") or "", address.get("country_code") or ""]
+        if part
+    ]
+
+    if not parts and address.get("address_line") and address.get("country_code"):
+        parts = [address["address_line"], address["country_code"]]
+
+    if not parts:
+        return None
+
+    return ", ".join(parts)
+
+
+def _extract_experience_level(value: Any) -> Optional[str]:
+    candidates: List[str] = []
+    for item in _flatten_strings(value):
+        normalized = item.strip()
+        if not normalized:
+            continue
+        if normalized.startswith("http://") or normalized.startswith("https://"):
+            continue
+        if DATE_RE.search(normalized):
+            continue
+        if len(normalized) > 128:
+            continue
+        candidates.append(normalized)
+
+    unique_candidates = list(dict.fromkeys(candidates))
+    if len(unique_candidates) == 1:
+        return unique_candidates[0]
+    return None
+
+
+def _build_unique_label_map(model, alt_field: Optional[str] = None) -> Dict[str, str]:
+    label_to_ids: Dict[str, Set[str]] = {}
+    fields = ["id", "label"] + ([alt_field] if alt_field else [])
+
+    for row in model.objects.values(*fields):
+        labels = [row.get("label")]
+        if alt_field:
+            labels.extend(row.get(alt_field) or [])
+
+        for label in labels:
+            normalized = _normalize_label(label or "")
+            if not normalized:
+                continue
+            label_to_ids.setdefault(normalized, set()).add(row["id"])
+
+    return {
+        label: next(iter(ids))
+        for label, ids in label_to_ids.items()
+        if len(ids) == 1
+    }
+
+
+def _resolve_uri_or_label(
+    value: str,
+    *,
+    uri_prefix: str,
+    valid_ids: Set[str],
+    label_map: Dict[str, str],
+) -> Optional[str]:
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+
+    if cleaned.startswith(uri_prefix):
+        return cleaned if cleaned in valid_ids else None
+
+    if UUID_RE.fullmatch(cleaned):
+        candidate = f"{uri_prefix}{cleaned}"
+        return candidate if candidate in valid_ids else None
+
+    return label_map.get(_normalize_label(cleaned))
+
+
+def _extract_source_ids(
+    raw_value: Any,
+    *,
+    uri_prefix: str,
+    valid_ids: Set[str],
+    label_map: Dict[str, str],
+) -> List[str]:
+    resolved_ids = []
+    seen = set()
+    for item in _flatten_strings(raw_value):
+        resolved = _resolve_uri_or_label(
+            item,
+            uri_prefix=uri_prefix,
+            valid_ids=valid_ids,
+            label_map=label_map,
+        )
+        if resolved and resolved not in seen:
+            resolved_ids.append(resolved)
+            seen.add(resolved)
+    return resolved_ids
+
+
+def _job_kwargs_from_row(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    source_id = _coerce_source_id(row.get("euresId"))
+    title = _first_nonempty_string(row.get("profile_title"))
+    if not source_id or not title:
+        return None
+
+    description = _first_nonempty_string(row.get("profile_description"))
+    address = _extract_address(row.get("profile_addresses"))
+    country_code = address["country_code"].upper() or None
+    region_code = address["region_code"] or None
+    location = _format_location(address)
+    nuts1 = nuts2 = nuts3 = None
+    if location and country_code:
+        nuts1, nuts2, nuts3 = map_nuts_labels(location, country_code)
+
+    job_type = _first_nonempty_string(row.get("profile_contractType"))
+    if not job_type:
+        job_type = _first_nonempty_string(row.get("profile_workSchedule"))
+
+    return {
+        "title": title,
+        "description": description,
+        "experience_level": _extract_experience_level(row.get("profile_experiences")),
+        "type": job_type,
+        "location": location,
+        "location_code": country_code or region_code,
+        "nuts1": nuts1,
+        "nuts2": nuts2,
+        "nuts3": nuts3,
+        "upload_date": _parse_date(row.get("updateDate")),
+        "source": SOURCE,
+        "source_id": source_id,
+    }
+
+
+def _load_checkpoint(
+    checkpoint_file: Path, file_path: Path
+) -> Tuple[int, int, int, int, int, int, bool]:
+    if not checkpoint_file.exists():
+        return 0, 0, 0, 0, 0, 0, False
+
+    data = json.loads(checkpoint_file.read_text(encoding="utf-8"))
+    if data.get("version") != CHECKPOINT_VERSION:
+        raise ValueError("Unsupported EURES checkpoint version.")
+    if data.get("file_path") not in (None, str(file_path)):
+        raise ValueError("Checkpoint file does not match the requested EURES file.")
+
+    return (
+        int(data.get("row_group_index", 0)),
+        int(data.get("row_offset_in_group", 0)),
+        int(data.get("seen", 0)),
+        int(data.get("processed", 0)),
+        int(data.get("skill_links_attempted", 0)),
+        int(data.get("occupation_links_attempted", 0)),
+        bool(data.get("completed", False)),
+    )
+
+
+def _write_checkpoint(
+    checkpoint_file: Path,
+    *,
+    file_path: Path,
+    row_group_index: int,
+    row_offset_in_group: int,
+    seen: int,
+    processed: int,
+    skill_links_attempted: int,
+    occupation_links_attempted: int,
+    completed: bool,
+) -> None:
+    checkpoint_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp_file = checkpoint_file.with_name(f"{checkpoint_file.name}.tmp")
+    tmp_file.write_text(
+        json.dumps(
+            {
+                "version": CHECKPOINT_VERSION,
+                "file_path": str(file_path),
+                "row_group_index": row_group_index,
+                "row_offset_in_group": row_offset_in_group,
+                "seen": seen,
+                "processed": processed,
+                "skill_links_attempted": skill_links_attempted,
+                "occupation_links_attempted": occupation_links_attempted,
+                "completed": completed,
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    tmp_file.replace(checkpoint_file)
+
+
+def _upsert_batch(
+    rows: Sequence[Dict[str, Any]],
+    *,
+    valid_skill_ids: Set[str],
+    valid_occupation_ids: Set[str],
+    skill_label_map: Dict[str, str],
+    occupation_label_map: Dict[str, str],
+    extract_missing_skills: bool,
+) -> Tuple[int, int, int]:
+    job_kwargs_batch: List[Dict[str, Any]] = []
+    source_skill_ids_batch: List[List[str]] = []
+    source_occupation_ids_batch: List[List[str]] = []
+
+    for row in rows:
+        job_kwargs = _job_kwargs_from_row(row)
+        if job_kwargs is None:
+            continue
+
+        job_kwargs_batch.append(job_kwargs)
+        source_skill_ids_batch.append(
+            _extract_source_ids(
+                row.get("profile_skills"),
+                uri_prefix=SKILL_URI_PREFIX,
+                valid_ids=valid_skill_ids,
+                label_map=skill_label_map,
+            )
+        )
+        source_occupation_ids_batch.append(
+            _extract_source_ids(
+                row.get("profile_jobCategories"),
+                uri_prefix=OCCUPATION_URI_PREFIX,
+                valid_ids=valid_occupation_ids,
+                label_map=occupation_label_map,
+            )
+        )
+
+    if not job_kwargs_batch:
+        return 0, 0, 0
+
+    Job.objects.bulk_create(
+        [Job(**job_kwargs) for job_kwargs in job_kwargs_batch],
+        update_conflicts=True,
+        update_fields=JOB_UPDATE_FIELDS,
+        unique_fields=["source", "source_id"],
+    )
+
+    persisted_jobs = {
+        job.source_id: job
+        for job in Job.objects.filter(
+            source=SOURCE,
+            source_id__in=[job_kwargs["source_id"] for job_kwargs in job_kwargs_batch],
+        )
+    }
+
+    fallback_indexes = [
+        index
+        for index, skill_ids in enumerate(source_skill_ids_batch)
+        if not skill_ids and extract_missing_skills
+    ]
+    fallback_skill_results: Dict[int, List[str]] = {}
+    if fallback_indexes:
+        extraction_payload = [
+            {
+                "title": job_kwargs_batch[index]["title"] or "",
+                "description": job_kwargs_batch[index]["description"] or "",
+            }
+            for index in fallback_indexes
+        ]
+        extracted_skill_ids = get_skills_from_iterable(
+            extraction_payload, ["title", "description"]
+        )
+        for index, skill_ids in zip(fallback_indexes, extracted_skill_ids):
+            fallback_skill_results[index] = [
+                skill_id for skill_id in skill_ids if skill_id in valid_skill_ids
+            ]
+
+    job_skills: List[JobSkill] = []
+    job_occupations: List[JobOccupation] = []
+
+    for index, job_kwargs in enumerate(job_kwargs_batch):
+        persisted_job = persisted_jobs.get(job_kwargs["source_id"])
+        if persisted_job is None:
+            continue
+
+        skill_ids = source_skill_ids_batch[index] or fallback_skill_results.get(
+            index, []
+        )
+        occupation_ids = source_occupation_ids_batch[index]
+
+        job_skills.extend(
+            JobSkill(job_id=persisted_job.id, skill_id=skill_id)
+            for skill_id in skill_ids
+        )
+        job_occupations.extend(
+            JobOccupation(job_id=persisted_job.id, occupation_id=occupation_id)
+            for occupation_id in occupation_ids
+        )
+
+    with transaction.atomic():
+        if job_skills:
+            JobSkill.objects.bulk_create(job_skills, ignore_conflicts=True)
+        if job_occupations:
+            JobOccupation.objects.bulk_create(job_occupations, ignore_conflicts=True)
+
+    return len(job_kwargs_batch), len(job_skills), len(job_occupations)
+
+
+def import_eures_jobs(
+    *,
+    file_path: str | Path,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    limit: Optional[int] = None,
+    checkpoint_file: str | Path | None = None,
+    resume: bool = False,
+    extract_missing_skills: bool = True,
+) -> Dict[str, int]:
+    try:
+        import pyarrow.parquet as pq
+    except ImportError as exc:
+        raise RuntimeError(
+            "pyarrow is required to import EURES parquet files."
+        ) from exc
+
+    file_path = Path(file_path)
+    checkpoint_path = Path(checkpoint_file) if checkpoint_file is not None else None
+
+    if resume and checkpoint_path is None:
+        raise ValueError("Resume requires a checkpoint file.")
+
+    row_group_index = 0
+    row_offset_in_group = 0
+    seen = 0
+    processed = 0
+    skill_links_attempted = 0
+    occupation_links_attempted = 0
+    checkpoint_completed = False
+
+    if resume and checkpoint_path is not None:
+        (
+            row_group_index,
+            row_offset_in_group,
+            seen,
+            processed,
+            skill_links_attempted,
+            occupation_links_attempted,
+            checkpoint_completed,
+        ) = _load_checkpoint(checkpoint_path, file_path)
+
+    if checkpoint_completed:
+        logger.info(
+            "EURES import already completed according to %s; nothing to do.",
+            checkpoint_path,
+        )
+        return {
+            "seen": 0,
+            "processed": 0,
+            "skill_links_attempted": 0,
+            "occupation_links_attempted": 0,
+        }
+
+    if resume and (row_group_index or row_offset_in_group):
+        logger.info(
+            "Resuming EURES import from checkpoint %s at row_group=%s row_offset_in_group=%s seen=%s processed=%s",
+            checkpoint_path,
+            row_group_index,
+            row_offset_in_group,
+            seen,
+            processed,
+        )
+    else:
+        logger.info("Starting EURES job import from %s", file_path)
+
+    parquet_file = pq.ParquetFile(file_path)
+    valid_skill_ids = set(EscoSkill.objects.values_list("id", flat=True))
+    valid_occupation_ids = set(IscoOccupation.objects.values_list("id", flat=True))
+    skill_label_map = _build_unique_label_map(EscoSkill, alt_field="alternative_labels")
+    occupation_label_map = _build_unique_label_map(
+        IscoOccupation, alt_field="alternative_labels"
+    )
+
+    total_row_groups = parquet_file.metadata.num_row_groups
+    current_row_group_index = row_group_index
+    current_row_offset = row_offset_in_group
+    stopped_early = False
+
+    for current_row_group_index in range(row_group_index, total_row_groups):
+        rows_seen_in_group = 0
+        for record_batch in parquet_file.iter_batches(
+            batch_size=batch_size,
+            row_groups=[current_row_group_index],
+            columns=PARQUET_COLUMNS,
+        ):
+            batch_rows = record_batch.to_pylist()
+            batch_size_raw = len(batch_rows)
+            batch_start_offset = rows_seen_in_group
+            rows_seen_in_group += batch_size_raw
+
+            if (
+                current_row_group_index == row_group_index
+                and rows_seen_in_group <= row_offset_in_group
+            ):
+                continue
+
+            if (
+                current_row_group_index == row_group_index
+                and row_offset_in_group > batch_start_offset
+            ):
+                batch_rows = batch_rows[row_offset_in_group - batch_start_offset :]
+
+            if limit is not None:
+                remaining = limit - seen
+                if remaining <= 0:
+                    break
+                batch_rows = batch_rows[:remaining]
+
+            if not batch_rows:
+                continue
+
+            processed_batch, skill_links_batch, occupation_links_batch = _upsert_batch(
+                batch_rows,
+                valid_skill_ids=valid_skill_ids,
+                valid_occupation_ids=valid_occupation_ids,
+                skill_label_map=skill_label_map,
+                occupation_label_map=occupation_label_map,
+                extract_missing_skills=extract_missing_skills,
+            )
+
+            seen += len(batch_rows)
+            processed += processed_batch
+            skill_links_attempted += skill_links_batch
+            occupation_links_attempted += occupation_links_batch
+            current_row_offset = rows_seen_in_group
+
+            logger.info(
+                "EURES import progress: row_group=%s/%s seen=%s processed=%s skill_links_attempted=%s occupation_links_attempted=%s",
+                current_row_group_index + 1,
+                total_row_groups,
+                seen,
+                processed,
+                skill_links_attempted,
+                occupation_links_attempted,
+            )
+
+            if checkpoint_path is not None:
+                _write_checkpoint(
+                    checkpoint_path,
+                    file_path=file_path,
+                    row_group_index=current_row_group_index,
+                    row_offset_in_group=current_row_offset,
+                    seen=seen,
+                    processed=processed,
+                    skill_links_attempted=skill_links_attempted,
+                    occupation_links_attempted=occupation_links_attempted,
+                    completed=False,
+                )
+
+            if limit is not None and seen >= limit:
+                stopped_early = True
+                break
+
+        if limit is not None and seen >= limit:
+            break
+
+        current_row_offset = 0
+
+    completed = limit is None and not stopped_early
+    checkpoint_row_group_index = current_row_group_index
+    checkpoint_row_offset = current_row_offset
+    if completed:
+        checkpoint_row_group_index = total_row_groups
+        checkpoint_row_offset = 0
+
+    if checkpoint_path is not None:
+        _write_checkpoint(
+            checkpoint_path,
+            file_path=file_path,
+            row_group_index=checkpoint_row_group_index,
+            row_offset_in_group=checkpoint_row_offset,
+            seen=seen,
+            processed=processed,
+            skill_links_attempted=skill_links_attempted,
+            occupation_links_attempted=occupation_links_attempted,
+            completed=completed,
+        )
+
+    logger.info(
+        "Finished EURES import. seen=%s processed=%s skill_links_attempted=%s occupation_links_attempted=%s completed=%s",
+        seen,
+        processed,
+        skill_links_attempted,
+        occupation_links_attempted,
+        completed,
+    )
+
+    return {
+        "seen": seen,
+        "processed": processed,
+        "skill_links_attempted": skill_links_attempted,
+        "occupation_links_attempted": occupation_links_attempted,
+    }
