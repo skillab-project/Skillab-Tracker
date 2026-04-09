@@ -52,6 +52,12 @@ JOB_UPDATE_FIELDS = [
 ]
 
 
+def _truncate(value: Optional[str], max_length: int) -> Optional[str]:
+    if value is None:
+        return None
+    return value[:max_length]
+
+
 def _normalize_label(value: str) -> str:
     normalized = unicodedata.normalize("NFKD", value or "")
     normalized = "".join(ch for ch in normalized if not unicodedata.combining(ch))
@@ -261,8 +267,8 @@ def _extract_source_ids(
 
 
 def _job_kwargs_from_row(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    source_id = _coerce_source_id(row.get("euresId"))
-    title = _first_nonempty_string(row.get("profile_title"))
+    source_id = _truncate(_coerce_source_id(row.get("euresId")), 255)
+    title = _truncate(_first_nonempty_string(row.get("profile_title")), 255)
     if not source_id or not title:
         return None
 
@@ -285,10 +291,10 @@ def _job_kwargs_from_row(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "experience_level": _extract_experience_level(row.get("profile_experiences")),
         "type": job_type,
         "location": location,
-        "location_code": country_code or region_code,
-        "nuts1": nuts1,
-        "nuts2": nuts2,
-        "nuts3": nuts3,
+        "location_code": _truncate(country_code or region_code, 255),
+        "nuts1": _truncate(nuts1, 255),
+        "nuts2": _truncate(nuts2, 255),
+        "nuts3": _truncate(nuts3, 255),
         "upload_date": _parse_date(row.get("updateDate")),
         "source": SOURCE,
         "source_id": source_id,
