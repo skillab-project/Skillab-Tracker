@@ -8,6 +8,12 @@ import numpy as np
 from ninja import Router, Form, Query
 
 from skillab.auth import GlobalAuth
+from api.source_access import (
+    filter_job_queryset_for_request,
+    filter_job_skill_queryset_for_request,
+    filter_profile_queryset_for_request,
+    filter_profile_skill_queryset_for_request,
+)
 from api.tasks._helpers import get_descendants
 from api.schemas import *
 from api.models import *
@@ -163,7 +169,7 @@ def get_course_sources(request):
 @paginate
 def get_jobs(request, filters: JobFilter = Form(...)):
     return (
-        filters.filter(Job.objects.all())
+        filters.filter(filter_job_queryset_for_request(request, Job.objects.all()))
         .prefetch_related("skills", "occupations")
         .distinct()
     )
@@ -171,19 +177,31 @@ def get_jobs(request, filters: JobFilter = Form(...)):
 
 @router.get("jobs/sources", tags=["Job"], response=List[str])
 def get_job_sources(request):
-    return Job.objects.values_list("source", flat=True).distinct()
+    return (
+        filter_job_queryset_for_request(request, Job.objects.all())
+        .values_list("source", flat=True)
+        .distinct()
+    )
 
 
 # ---------------------- Profiles ----------------------
 @router.post("profiles", tags=["Profile"], response=List[ProfileSchema])
 @paginate
 def get_profiles(request, filters: ProfileFilter = Form(...)):
-    return filters.filter(Profile.objects.all()).prefetch_related("skills").distinct()
+    return (
+        filters.filter(filter_profile_queryset_for_request(request, Profile.objects.all()))
+        .prefetch_related("skills")
+        .distinct()
+    )
 
 
 @router.get("profiles/sources", tags=["Profile"], response=List[str])
 def get_profile_sources(request):
-    return Profile.objects.values_list("source", flat=True).distinct()
+    return (
+        filter_profile_queryset_for_request(request, Profile.objects.all())
+        .values_list("source", flat=True)
+        .distinct()
+    )
 
 
 # ---------------------- Law Policies ----------------------
@@ -241,7 +259,7 @@ def get_descriptive_analytics_for_jobs(
         ?from_date=YYYY-MM-DD -> optional: filter by upload_date >= from_date
         ?to_date=YYYY-MM-DD   -> optional: filter by upload_date <= to_date
     """
-    qs = JobSkill.objects.all()
+    qs = filter_job_skill_queryset_for_request(request, JobSkill.objects.all())
     if location_code:
         qs = qs.filter(job__location_code=location_code)
     if source:
@@ -278,7 +296,7 @@ def get_descriptive_analytics_for_profiles(
         ?limit=100  -> number of skills to include
         ?source=... -> filter by profile source
     """
-    qs = ProfileSkill.objects.all()
+    qs = filter_profile_skill_queryset_for_request(request, ProfileSkill.objects.all())
     if source:
         qs = qs.filter(profile__source=source)
 
@@ -370,7 +388,7 @@ def get_descriptive_analytics_for_job_locations(
         ?location_code=...  -> filter jobs by location_code
         ?occupation_id=...  -> filter by occupation id
     """
-    qs = Job.objects.all()
+    qs = filter_job_queryset_for_request(request, Job.objects.all())
     if source:
         qs = qs.filter(source=source)
     if location_code:
@@ -398,7 +416,7 @@ def get_descriptive_analytics_for_profile_locations(
         ?limit=100  -> number of locations to include
         ?source=... -> filter by profile source
     """
-    qs = Profile.objects.all()
+    qs = filter_profile_queryset_for_request(request, Profile.objects.all())
     if source:
         qs = qs.filter(source=source)
 
@@ -471,7 +489,7 @@ def get_exploratory_analytics_jobs_skills_by_location(
         ?from_date=YYYY-MM-DD -> optional: filter by upload_date >= from_date
         ?to_date=YYYY-MM-DD   -> optional: filter by upload_date <= to_date
     """
-    qs = JobSkill.objects.all()
+    qs = filter_job_skill_queryset_for_request(request, JobSkill.objects.all())
     if location_code:
         qs = qs.filter(job__location_code=location_code)
     if skill_id:
@@ -514,7 +532,7 @@ def get_exploratory_analytics_profiles_skills_by_location(
         ?limit=100  -> number of (location, skill) pairs to include
         ?source=... -> filter by profile source
     """
-    qs = ProfileSkill.objects.all()
+    qs = filter_profile_skill_queryset_for_request(request, ProfileSkill.objects.all())
     if source:
         qs = qs.filter(profile__source=source)
 
@@ -584,7 +602,7 @@ def get_trend_analytics_jobs_skills_by_location(
         ?from_date=YYYY-MM-DD -> filter by upload_date >= from_date
         ?to_date=YYYY-MM-DD   -> filter by upload_date <= to_date
     """
-    qs = Job.objects.all()
+    qs = filter_job_queryset_for_request(request, Job.objects.all())
     if location_code:
         qs = qs.filter(location_code=location_code)
     if source:
@@ -683,6 +701,7 @@ def _kmeans(points: np.ndarray, k: int, iterations: int = 20) -> List[int]:
 
 
 def _skills_cooccurrence_clusters(
+    request,
     rel_model,
     entity_field: str,
     source: str | None,
@@ -690,8 +709,14 @@ def _skills_cooccurrence_clusters(
     limit: int,
     k: int,
 ):
+    qs = rel_model.objects.all()
+    if rel_model is JobSkill:
+        qs = filter_job_skill_queryset_for_request(request, qs)
+    elif rel_model is ProfileSkill:
+        qs = filter_profile_skill_queryset_for_request(request, qs)
+
     top_skills = (
-        rel_model.objects.values("skill_id", "skill__label")
+        qs.values("skill_id", "skill__label")
         .annotate(Freq=Count("id"))
         .order_by("-Freq")[:limit]
     )
@@ -706,7 +731,7 @@ def _skills_cooccurrence_clusters(
     size = len(skill_ids)
     matrix = np.zeros((size, size), dtype=float)
 
-    qs = rel_model.objects.filter(skill_id__in=skill_ids)
+    qs = qs.filter(skill_id__in=skill_ids)
     if source and source_filter_field:
         qs = qs.filter(**{source_filter_field: source})
 
@@ -765,6 +790,7 @@ def get_clustering_analytics_jobs(
         ?source=... -> filter by job source
     """
     return _skills_cooccurrence_clusters(
+        request,
         JobSkill,
         "job_id",
         source,
@@ -786,6 +812,7 @@ def get_clustering_analytics_profiles(
         ?source=... -> filter by profile source
     """
     return _skills_cooccurrence_clusters(
+        request,
         ProfileSkill,
         "profile_id",
         source,
@@ -807,6 +834,7 @@ def get_clustering_analytics_courses(
         ?source=... -> filter by course source
     """
     return _skills_cooccurrence_clusters(
+        request,
         CourseSkill,
         "course_id",
         source,
@@ -828,6 +856,7 @@ def get_clustering_analytics_law_policies(
         ?source=... -> filter by law policy source
     """
     return _skills_cooccurrence_clusters(
+        request,
         LawPolicySkill,
         "law_policy_id",
         source,
