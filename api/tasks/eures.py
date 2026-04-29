@@ -16,6 +16,8 @@ from api.tasks._nuts_mapper import map_nuts_labels
 logger = logging.getLogger(__name__)
 
 SOURCE = "eures"
+SOURCE_ESCOX = "eures-escox"
+EURES_SOURCES = (SOURCE, SOURCE_ESCOX)
 CHECKPOINT_VERSION = 1
 DEFAULT_BATCH_SIZE = 1000
 SKILL_URI_PREFIX = "http://data.europa.eu/esco/skill/"
@@ -38,6 +40,11 @@ PARQUET_COLUMNS = [
     "profile_experiences",
 ]
 
+RECLASSIFICATION_COLUMNS = [
+    "euresId",
+    "profile_skills",
+]
+
 JOB_UPDATE_FIELDS = [
     "title",
     "description",
@@ -50,6 +57,7 @@ JOB_UPDATE_FIELDS = [
     "nuts3",
     "upload_date",
 ]
+JOB_UPDATE_WITH_SOURCE_FIELDS = JOB_UPDATE_FIELDS + ["source"]
 
 
 def _truncate(value: Optional[str], max_length: int) -> Optional[str]:
@@ -301,6 +309,24 @@ def _job_kwargs_from_row(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     }
 
 
+def _classify_import_source(
+    source_skill_ids: Sequence[str], fallback_skill_ids: Sequence[str]
+) -> str:
+    if source_skill_ids:
+        return SOURCE
+    if fallback_skill_ids:
+        return SOURCE_ESCOX
+    return SOURCE
+
+
+def _classify_existing_source(source_skill_ids: Sequence[str], has_skills: bool) -> str:
+    if source_skill_ids:
+        return SOURCE
+    if has_skills:
+        return SOURCE_ESCOX
+    return SOURCE
+
+
 def _load_checkpoint(
     checkpoint_file: Path, file_path: Path
 ) -> Tuple[int, int, int, int, int, int, bool]:
@@ -359,6 +385,55 @@ def _write_checkpoint(
     tmp_file.replace(checkpoint_file)
 
 
+def _load_existing_eures_jobs(source_ids: Sequence[str]) -> Dict[str, Job]:
+    jobs = list(
+        Job.objects.filter(source__in=EURES_SOURCES, source_id__in=source_ids).order_by("id")
+    )
+
+    jobs_by_source_id: Dict[str, Job] = {}
+    duplicate_source_ids: List[str] = []
+    for job in jobs:
+        if job.source_id in jobs_by_source_id:
+            duplicate_source_ids.append(job.source_id)
+            continue
+        jobs_by_source_id[job.source_id] = job
+
+    if duplicate_source_ids:
+        unique_duplicates = sorted(set(duplicate_source_ids))
+        raise ValueError(
+            "Found multiple EURES jobs with the same source_id. "
+            f"Examples: {unique_duplicates[:10]}"
+        )
+
+    return jobs_by_source_id
+
+
+def _persist_eures_jobs(job_kwargs_batch: Sequence[Dict[str, Any]]) -> Dict[str, Job]:
+    source_ids = [job_kwargs["source_id"] for job_kwargs in job_kwargs_batch]
+    existing_jobs = _load_existing_eures_jobs(source_ids)
+
+    jobs_to_create: List[Job] = []
+    jobs_to_update: List[Job] = []
+
+    for job_kwargs in job_kwargs_batch:
+        existing_job = existing_jobs.get(job_kwargs["source_id"])
+        if existing_job is None:
+            jobs_to_create.append(Job(**job_kwargs))
+            continue
+
+        for field in JOB_UPDATE_WITH_SOURCE_FIELDS:
+            setattr(existing_job, field, job_kwargs[field])
+        jobs_to_update.append(existing_job)
+
+    with transaction.atomic():
+        if jobs_to_create:
+            Job.objects.bulk_create(jobs_to_create)
+        if jobs_to_update:
+            Job.objects.bulk_update(jobs_to_update, JOB_UPDATE_WITH_SOURCE_FIELDS)
+
+    return _load_existing_eures_jobs(source_ids)
+
+
 def _upsert_batch(
     rows: Sequence[Dict[str, Any]],
     *,
@@ -398,21 +473,6 @@ def _upsert_batch(
     if not job_kwargs_batch:
         return 0, 0, 0
 
-    Job.objects.bulk_create(
-        [Job(**job_kwargs) for job_kwargs in job_kwargs_batch],
-        update_conflicts=True,
-        update_fields=JOB_UPDATE_FIELDS,
-        unique_fields=["source", "source_id"],
-    )
-
-    persisted_jobs = {
-        job.source_id: job
-        for job in Job.objects.filter(
-            source=SOURCE,
-            source_id__in=[job_kwargs["source_id"] for job_kwargs in job_kwargs_batch],
-        )
-    }
-
     fallback_indexes = [
         index
         for index, skill_ids in enumerate(source_skill_ids_batch)
@@ -434,6 +494,14 @@ def _upsert_batch(
             fallback_skill_results[index] = [
                 skill_id for skill_id in skill_ids if skill_id in valid_skill_ids
             ]
+
+    for index, job_kwargs in enumerate(job_kwargs_batch):
+        job_kwargs["source"] = _classify_import_source(
+            source_skill_ids_batch[index],
+            fallback_skill_results.get(index, []),
+        )
+
+    persisted_jobs = _persist_eures_jobs(job_kwargs_batch)
 
     job_skills: List[JobSkill] = []
     job_occupations: List[JobOccupation] = []
@@ -464,6 +532,129 @@ def _upsert_batch(
             JobOccupation.objects.bulk_create(job_occupations, ignore_conflicts=True)
 
     return len(job_kwargs_batch), len(job_skills), len(job_occupations)
+
+
+def _load_reclassification_checkpoint(
+    checkpoint_file: Path, file_path: Path
+) -> Tuple[int, int, int, int, int, int, bool]:
+    if not checkpoint_file.exists():
+        return 0, 0, 0, 0, 0, 0, False
+
+    data = json.loads(checkpoint_file.read_text(encoding="utf-8"))
+    if data.get("version") != CHECKPOINT_VERSION:
+        raise ValueError("Unsupported EURES source reclassification checkpoint version.")
+    if data.get("kind") not in (None, "source_reclassification"):
+        raise ValueError("Checkpoint file is not for EURES source reclassification.")
+    if data.get("file_path") not in (None, str(file_path)):
+        raise ValueError(
+            "Checkpoint file does not match the requested EURES reclassification file."
+        )
+
+    return (
+        int(data.get("row_group_index", 0)),
+        int(data.get("row_offset_in_group", 0)),
+        int(data.get("seen", 0)),
+        int(data.get("updated_jobs", 0)),
+        int(data.get("classified_eures", 0)),
+        int(data.get("classified_eures_escox", 0)),
+        bool(data.get("completed", False)),
+    )
+
+
+def _write_reclassification_checkpoint(
+    checkpoint_file: Path,
+    *,
+    file_path: Path,
+    row_group_index: int,
+    row_offset_in_group: int,
+    seen: int,
+    updated_jobs: int,
+    classified_eures: int,
+    classified_eures_escox: int,
+    completed: bool,
+) -> None:
+    checkpoint_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp_file = checkpoint_file.with_name(f"{checkpoint_file.name}.tmp")
+    tmp_file.write_text(
+        json.dumps(
+            {
+                "version": CHECKPOINT_VERSION,
+                "kind": "source_reclassification",
+                "file_path": str(file_path),
+                "row_group_index": row_group_index,
+                "row_offset_in_group": row_offset_in_group,
+                "seen": seen,
+                "updated_jobs": updated_jobs,
+                "classified_eures": classified_eures,
+                "classified_eures_escox": classified_eures_escox,
+                "completed": completed,
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    tmp_file.replace(checkpoint_file)
+
+
+def _reclassify_batch(
+    rows: Sequence[Dict[str, Any]],
+    *,
+    valid_skill_ids: Set[str],
+    skill_label_map: Dict[str, str],
+) -> Tuple[int, int, int]:
+    row_source_skills_by_source_id: Dict[str, List[str]] = {}
+
+    for row in rows:
+        source_id = _truncate(_coerce_source_id(row.get("euresId")), 255)
+        if not source_id or source_id in row_source_skills_by_source_id:
+            continue
+
+        row_source_skills_by_source_id[source_id] = _extract_source_ids(
+            row.get("profile_skills"),
+            uri_prefix=SKILL_URI_PREFIX,
+            valid_ids=valid_skill_ids,
+            label_map=skill_label_map,
+        )
+
+    if not row_source_skills_by_source_id:
+        return 0, 0, 0
+
+    existing_jobs = _load_existing_eures_jobs(list(row_source_skills_by_source_id))
+    if not existing_jobs:
+        return 0, 0, 0
+
+    jobs_with_skills = set(
+        JobSkill.objects.filter(job_id__in=[job.id for job in existing_jobs.values()])
+        .values_list("job_id", flat=True)
+        .distinct()
+    )
+
+    jobs_to_update: List[Job] = []
+    classified_eures = 0
+    classified_eures_escox = 0
+
+    for source_id, source_skill_ids in row_source_skills_by_source_id.items():
+        job = existing_jobs.get(source_id)
+        if job is None:
+            continue
+
+        target_source = _classify_existing_source(
+            source_skill_ids, job.id in jobs_with_skills
+        )
+        if target_source == SOURCE:
+            classified_eures += 1
+        else:
+            classified_eures_escox += 1
+
+        if job.source != target_source:
+            job.source = target_source
+            jobs_to_update.append(job)
+
+    if jobs_to_update:
+        Job.objects.bulk_update(jobs_to_update, ["source"])
+
+    return len(jobs_to_update), classified_eures, classified_eures_escox
 
 
 def import_eures_jobs(
@@ -658,4 +849,191 @@ def import_eures_jobs(
         "processed": processed,
         "skill_links_attempted": skill_links_attempted,
         "occupation_links_attempted": occupation_links_attempted,
+    }
+
+
+def reclassify_eures_job_sources(
+    *,
+    file_path: str | Path,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    limit: Optional[int] = None,
+    checkpoint_file: str | Path | None = None,
+    resume: bool = False,
+) -> Dict[str, int]:
+    try:
+        import pyarrow.parquet as pq
+    except ImportError as exc:
+        raise RuntimeError(
+            "pyarrow is required to reclassify EURES parquet files."
+        ) from exc
+
+    file_path = Path(file_path)
+    checkpoint_path = Path(checkpoint_file) if checkpoint_file is not None else None
+
+    if resume and checkpoint_path is None:
+        raise ValueError("Resume requires a checkpoint file.")
+
+    row_group_index = 0
+    row_offset_in_group = 0
+    seen = 0
+    updated_jobs = 0
+    classified_eures = 0
+    classified_eures_escox = 0
+    checkpoint_completed = False
+
+    if resume and checkpoint_path is not None:
+        (
+            row_group_index,
+            row_offset_in_group,
+            seen,
+            updated_jobs,
+            classified_eures,
+            classified_eures_escox,
+            checkpoint_completed,
+        ) = _load_reclassification_checkpoint(checkpoint_path, file_path)
+
+    if checkpoint_completed:
+        logger.info(
+            "EURES source reclassification already completed according to %s; nothing to do.",
+            checkpoint_path,
+        )
+        return {
+            "seen": 0,
+            "updated_jobs": 0,
+            "classified_eures": 0,
+            "classified_eures_escox": 0,
+        }
+
+    if resume and (row_group_index or row_offset_in_group):
+        logger.info(
+            "Resuming EURES source reclassification from checkpoint %s at row_group=%s row_offset_in_group=%s seen=%s updated_jobs=%s",
+            checkpoint_path,
+            row_group_index,
+            row_offset_in_group,
+            seen,
+            updated_jobs,
+        )
+    else:
+        logger.info("Starting EURES source reclassification from %s", file_path)
+
+    parquet_file = pq.ParquetFile(file_path)
+    valid_skill_ids = set(EscoSkill.objects.values_list("id", flat=True))
+    skill_label_map = _build_unique_label_map(EscoSkill, alt_field="alternative_labels")
+
+    total_row_groups = parquet_file.metadata.num_row_groups
+    current_row_group_index = row_group_index
+    current_row_offset = row_offset_in_group
+    stopped_early = False
+
+    for current_row_group_index in range(row_group_index, total_row_groups):
+        rows_seen_in_group = 0
+        for record_batch in parquet_file.iter_batches(
+            batch_size=batch_size,
+            row_groups=[current_row_group_index],
+            columns=RECLASSIFICATION_COLUMNS,
+        ):
+            batch_rows = record_batch.to_pylist()
+            batch_size_raw = len(batch_rows)
+            batch_start_offset = rows_seen_in_group
+            rows_seen_in_group += batch_size_raw
+
+            if (
+                current_row_group_index == row_group_index
+                and rows_seen_in_group <= row_offset_in_group
+            ):
+                continue
+
+            if (
+                current_row_group_index == row_group_index
+                and row_offset_in_group > batch_start_offset
+            ):
+                batch_rows = batch_rows[row_offset_in_group - batch_start_offset :]
+
+            if limit is not None:
+                remaining = limit - seen
+                if remaining <= 0:
+                    break
+                batch_rows = batch_rows[:remaining]
+
+            if not batch_rows:
+                continue
+
+            updated_batch, eures_batch, eures_escox_batch = _reclassify_batch(
+                batch_rows,
+                valid_skill_ids=valid_skill_ids,
+                skill_label_map=skill_label_map,
+            )
+
+            seen += len(batch_rows)
+            updated_jobs += updated_batch
+            classified_eures += eures_batch
+            classified_eures_escox += eures_escox_batch
+            current_row_offset = rows_seen_in_group
+
+            logger.info(
+                "EURES source reclassification progress: row_group=%s/%s seen=%s updated_jobs=%s classified_eures=%s classified_eures_escox=%s",
+                current_row_group_index + 1,
+                total_row_groups,
+                seen,
+                updated_jobs,
+                classified_eures,
+                classified_eures_escox,
+            )
+
+            if checkpoint_path is not None:
+                _write_reclassification_checkpoint(
+                    checkpoint_path,
+                    file_path=file_path,
+                    row_group_index=current_row_group_index,
+                    row_offset_in_group=current_row_offset,
+                    seen=seen,
+                    updated_jobs=updated_jobs,
+                    classified_eures=classified_eures,
+                    classified_eures_escox=classified_eures_escox,
+                    completed=False,
+                )
+
+            if limit is not None and seen >= limit:
+                stopped_early = True
+                break
+
+        if limit is not None and seen >= limit:
+            break
+
+        current_row_offset = 0
+
+    completed = limit is None and not stopped_early
+    checkpoint_row_group_index = current_row_group_index
+    checkpoint_row_offset = current_row_offset
+    if completed:
+        checkpoint_row_group_index = total_row_groups
+        checkpoint_row_offset = 0
+
+    if checkpoint_path is not None:
+        _write_reclassification_checkpoint(
+            checkpoint_path,
+            file_path=file_path,
+            row_group_index=checkpoint_row_group_index,
+            row_offset_in_group=checkpoint_row_offset,
+            seen=seen,
+            updated_jobs=updated_jobs,
+            classified_eures=classified_eures,
+            classified_eures_escox=classified_eures_escox,
+            completed=completed,
+        )
+
+    logger.info(
+        "Finished EURES source reclassification. seen=%s updated_jobs=%s classified_eures=%s classified_eures_escox=%s completed=%s",
+        seen,
+        updated_jobs,
+        classified_eures,
+        classified_eures_escox,
+        completed,
+    )
+
+    return {
+        "seen": seen,
+        "updated_jobs": updated_jobs,
+        "classified_eures": classified_eures,
+        "classified_eures_escox": classified_eures_escox,
     }
