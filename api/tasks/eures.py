@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from django.db import transaction
 
-from api.models import EscoSkill, IscoOccupation, Job, JobOccupation, JobSkill
+from api.models import EscoSkill, IscoOccupation, Job, JobOccupation, JobSkill, Organization
 from api.tasks._helpers import get_skills_from_iterable
 from api.tasks._nuts_mapper import map_nuts_labels
 
@@ -45,6 +45,11 @@ RECLASSIFICATION_COLUMNS = [
     "profile_skills",
 ]
 
+ORGANIZATION_BACKFILL_COLUMNS = [
+    "euresId",
+    "profile_company",
+]
+
 JOB_UPDATE_FIELDS = [
     "title",
     "description",
@@ -58,6 +63,8 @@ JOB_UPDATE_FIELDS = [
     "upload_date",
 ]
 JOB_UPDATE_WITH_SOURCE_FIELDS = JOB_UPDATE_FIELDS + ["source"]
+
+ORGANIZATION_UPDATE_FIELDS = ["name"]
 
 
 def _truncate(value: Optional[str], max_length: int) -> Optional[str]:
@@ -309,6 +316,20 @@ def _job_kwargs_from_row(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     }
 
 
+def _organization_kwargs_from_row(
+    row: Dict[str, Any], job_source_id: str
+) -> Optional[Dict[str, Any]]:
+    name = _truncate(_first_nonempty_string(row.get("profile_company")), 16384)
+    if not name:
+        return None
+
+    return {
+        "name": name,
+        "source": SOURCE,
+        "source_id": job_source_id,
+    }
+
+
 def _classify_import_source(
     source_skill_ids: Sequence[str], fallback_skill_ids: Sequence[str]
 ) -> str:
@@ -406,6 +427,66 @@ def _load_existing_eures_jobs(source_ids: Sequence[str]) -> Dict[str, Job]:
         )
 
     return jobs_by_source_id
+
+
+def _load_existing_eures_organizations(source_ids: Sequence[str]) -> Dict[str, Organization]:
+    organizations = list(
+        Organization.objects.filter(source=SOURCE, source_id__in=source_ids).order_by("id")
+    )
+
+    organizations_by_source_id: Dict[str, Organization] = {}
+    duplicate_source_ids: List[str] = []
+    for organization in organizations:
+        if organization.source_id in organizations_by_source_id:
+            duplicate_source_ids.append(organization.source_id)
+            continue
+        organizations_by_source_id[organization.source_id] = organization
+
+    if duplicate_source_ids:
+        unique_duplicates = sorted(set(duplicate_source_ids))
+        raise ValueError(
+            "Found multiple EURES organizations with the same source_id. "
+            f"Examples: {unique_duplicates[:10]}"
+        )
+
+    return organizations_by_source_id
+
+
+def _persist_eures_organizations(
+    organization_kwargs_batch: Sequence[Dict[str, Any]]
+) -> Dict[str, Organization]:
+    if not organization_kwargs_batch:
+        return {}
+
+    unique_organization_kwargs = {
+        organization_kwargs["source_id"]: organization_kwargs
+        for organization_kwargs in organization_kwargs_batch
+    }
+    source_ids = list(unique_organization_kwargs)
+    existing_organizations = _load_existing_eures_organizations(source_ids)
+
+    organizations_to_create: List[Organization] = []
+    organizations_to_update: List[Organization] = []
+
+    for source_id, organization_kwargs in unique_organization_kwargs.items():
+        existing_organization = existing_organizations.get(source_id)
+        if existing_organization is None:
+            organizations_to_create.append(Organization(**organization_kwargs))
+            continue
+
+        for field in ORGANIZATION_UPDATE_FIELDS:
+            setattr(existing_organization, field, organization_kwargs[field])
+        organizations_to_update.append(existing_organization)
+
+    with transaction.atomic():
+        if organizations_to_create:
+            Organization.objects.bulk_create(organizations_to_create)
+        if organizations_to_update:
+            Organization.objects.bulk_update(
+                organizations_to_update, ORGANIZATION_UPDATE_FIELDS
+            )
+
+    return _load_existing_eures_organizations(source_ids)
 
 
 def _persist_eures_jobs(job_kwargs_batch: Sequence[Dict[str, Any]]) -> Dict[str, Job]:
@@ -595,6 +676,289 @@ def _write_reclassification_checkpoint(
         encoding="utf-8",
     )
     tmp_file.replace(checkpoint_file)
+
+
+def _load_organization_backfill_checkpoint(
+    checkpoint_file: Path, file_path: Path
+) -> Tuple[int, int, int, int, int, bool]:
+    if not checkpoint_file.exists():
+        return 0, 0, 0, 0, 0, False
+
+    data = json.loads(checkpoint_file.read_text(encoding="utf-8"))
+    if data.get("version") != CHECKPOINT_VERSION:
+        raise ValueError("Unsupported EURES organization backfill checkpoint version.")
+    if data.get("kind") not in (None, "organization_backfill"):
+        raise ValueError("Checkpoint file is not for EURES organization backfill.")
+    if data.get("file_path") not in (None, str(file_path)):
+        raise ValueError(
+            "Checkpoint file does not match the requested EURES organization backfill file."
+        )
+
+    return (
+        int(data.get("row_group_index", 0)),
+        int(data.get("row_offset_in_group", 0)),
+        int(data.get("seen", 0)),
+        int(data.get("updated_jobs", 0)),
+        int(data.get("jobs_with_company", 0)),
+        bool(data.get("completed", False)),
+    )
+
+
+def _write_organization_backfill_checkpoint(
+    checkpoint_file: Path,
+    *,
+    file_path: Path,
+    row_group_index: int,
+    row_offset_in_group: int,
+    seen: int,
+    updated_jobs: int,
+    jobs_with_company: int,
+    completed: bool,
+) -> None:
+    checkpoint_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp_file = checkpoint_file.with_name(f"{checkpoint_file.name}.tmp")
+    tmp_file.write_text(
+        json.dumps(
+            {
+                "version": CHECKPOINT_VERSION,
+                "kind": "organization_backfill",
+                "file_path": str(file_path),
+                "row_group_index": row_group_index,
+                "row_offset_in_group": row_offset_in_group,
+                "seen": seen,
+                "updated_jobs": updated_jobs,
+                "jobs_with_company": jobs_with_company,
+                "completed": completed,
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    tmp_file.replace(checkpoint_file)
+
+
+def _backfill_organization_batch(rows: Sequence[Dict[str, Any]]) -> Tuple[int, int]:
+    organization_kwargs_by_source_id: Dict[str, Dict[str, Any]] = {}
+    source_ids: List[str] = []
+    seen_source_ids: Set[str] = set()
+
+    for row in rows:
+        source_id = _truncate(_coerce_source_id(row.get("euresId")), 255)
+        if not source_id or source_id in seen_source_ids:
+            continue
+
+        seen_source_ids.add(source_id)
+        source_ids.append(source_id)
+        organization_kwargs = _organization_kwargs_from_row(row, source_id)
+        if organization_kwargs is not None:
+            organization_kwargs_by_source_id[source_id] = organization_kwargs
+
+    if not source_ids:
+        return 0, 0
+
+    existing_jobs = _load_existing_eures_jobs(source_ids)
+    if not existing_jobs:
+        return 0, 0
+
+    persisted_organizations = _persist_eures_organizations(
+        list(organization_kwargs_by_source_id.values())
+    )
+
+    jobs_to_update: List[Job] = []
+    jobs_with_company = 0
+
+    for source_id in source_ids:
+        job = existing_jobs.get(source_id)
+        if job is None:
+            continue
+
+        target_organization = persisted_organizations.get(source_id)
+        if target_organization is not None:
+            jobs_with_company += 1
+
+        if job.organization_id != getattr(target_organization, "id", None):
+            job.organization = target_organization
+            jobs_to_update.append(job)
+
+    if jobs_to_update:
+        Job.objects.bulk_update(jobs_to_update, ["organization"])
+
+    return len(jobs_to_update), jobs_with_company
+
+
+def backfill_eures_job_organizations(
+    *,
+    file_path: str | Path,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    limit: Optional[int] = None,
+    checkpoint_file: str | Path | None = None,
+    resume: bool = False,
+) -> Dict[str, int]:
+    try:
+        import pyarrow.parquet as pq
+    except ImportError as exc:
+        raise RuntimeError(
+            "pyarrow is required to backfill EURES organizations from parquet files."
+        ) from exc
+
+    file_path = Path(file_path)
+    checkpoint_path = Path(checkpoint_file) if checkpoint_file is not None else None
+
+    if resume and checkpoint_path is None:
+        raise ValueError("Resume requires a checkpoint file.")
+
+    row_group_index = 0
+    row_offset_in_group = 0
+    seen = 0
+    updated_jobs = 0
+    jobs_with_company = 0
+    checkpoint_completed = False
+
+    if resume and checkpoint_path is not None:
+        (
+            row_group_index,
+            row_offset_in_group,
+            seen,
+            updated_jobs,
+            jobs_with_company,
+            checkpoint_completed,
+        ) = _load_organization_backfill_checkpoint(checkpoint_path, file_path)
+
+    if checkpoint_completed:
+        logger.info(
+            "EURES organization backfill already completed according to %s; nothing to do.",
+            checkpoint_path,
+        )
+        return {
+            "seen": 0,
+            "updated_jobs": 0,
+            "jobs_with_company": 0,
+        }
+
+    if resume and (row_group_index or row_offset_in_group):
+        logger.info(
+            "Resuming EURES organization backfill from checkpoint %s at row_group=%s row_offset_in_group=%s seen=%s updated_jobs=%s jobs_with_company=%s",
+            checkpoint_path,
+            row_group_index,
+            row_offset_in_group,
+            seen,
+            updated_jobs,
+            jobs_with_company,
+        )
+    else:
+        logger.info("Starting EURES organization backfill from %s", file_path)
+
+    parquet_file = pq.ParquetFile(file_path)
+    total_row_groups = parquet_file.metadata.num_row_groups
+    current_row_group_index = row_group_index
+    current_row_offset = row_offset_in_group
+    stopped_early = False
+
+    for current_row_group_index in range(row_group_index, total_row_groups):
+        rows_seen_in_group = 0
+        for record_batch in parquet_file.iter_batches(
+            batch_size=batch_size,
+            row_groups=[current_row_group_index],
+            columns=ORGANIZATION_BACKFILL_COLUMNS,
+        ):
+            batch_rows = record_batch.to_pylist()
+            batch_size_raw = len(batch_rows)
+            batch_start_offset = rows_seen_in_group
+            rows_seen_in_group += batch_size_raw
+
+            if (
+                current_row_group_index == row_group_index
+                and rows_seen_in_group <= row_offset_in_group
+            ):
+                continue
+
+            if (
+                current_row_group_index == row_group_index
+                and row_offset_in_group > batch_start_offset
+            ):
+                batch_rows = batch_rows[row_offset_in_group - batch_start_offset :]
+
+            if limit is not None:
+                remaining = limit - seen
+                if remaining <= 0:
+                    break
+                batch_rows = batch_rows[:remaining]
+
+            if not batch_rows:
+                continue
+
+            updated_batch, jobs_with_company_batch = _backfill_organization_batch(
+                batch_rows
+            )
+
+            seen += len(batch_rows)
+            updated_jobs += updated_batch
+            jobs_with_company += jobs_with_company_batch
+            current_row_offset = rows_seen_in_group
+
+            logger.info(
+                "EURES organization backfill progress: row_group=%s/%s seen=%s updated_jobs=%s jobs_with_company=%s",
+                current_row_group_index + 1,
+                total_row_groups,
+                seen,
+                updated_jobs,
+                jobs_with_company,
+            )
+
+            if checkpoint_path is not None:
+                _write_organization_backfill_checkpoint(
+                    checkpoint_path,
+                    file_path=file_path,
+                    row_group_index=current_row_group_index,
+                    row_offset_in_group=current_row_offset,
+                    seen=seen,
+                    updated_jobs=updated_jobs,
+                    jobs_with_company=jobs_with_company,
+                    completed=False,
+                )
+
+            if limit is not None and seen >= limit:
+                stopped_early = True
+                break
+
+        if limit is not None and seen >= limit:
+            break
+
+        current_row_offset = 0
+
+    completed = limit is None and not stopped_early
+    checkpoint_row_group_index = current_row_group_index
+    checkpoint_row_offset = current_row_offset
+    if completed:
+        checkpoint_row_group_index = total_row_groups
+        checkpoint_row_offset = 0
+
+    if checkpoint_path is not None:
+        _write_organization_backfill_checkpoint(
+            checkpoint_path,
+            file_path=file_path,
+            row_group_index=checkpoint_row_group_index,
+            row_offset_in_group=checkpoint_row_offset,
+            seen=seen,
+            updated_jobs=updated_jobs,
+            jobs_with_company=jobs_with_company,
+            completed=completed,
+        )
+
+    logger.info(
+        "Finished EURES organization backfill. seen=%s updated_jobs=%s jobs_with_company=%s completed=%s",
+        seen,
+        updated_jobs,
+        jobs_with_company,
+        completed,
+    )
+
+    return {
+        "seen": seen,
+        "updated_jobs": updated_jobs,
+        "jobs_with_company": jobs_with_company,
+    }
 
 
 def _reclassify_batch(

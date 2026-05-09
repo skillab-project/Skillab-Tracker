@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import List
+from typing import List, Optional
 from datetime import date
 
 from django.contrib.postgres.search import SearchQuery
@@ -636,8 +636,13 @@ class JobSchema(ModelSchema):
         model = Job
         exclude = ["search_vector"]
 
+    organization: Optional[str]
     skills: List[str]
     occupations: List[str]
+
+    @staticmethod
+    def resolve_organization(obj):
+        return obj.organization.name if obj.organization is not None else None
 
     @staticmethod
     def resolve_skills(obj):

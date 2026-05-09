@@ -170,6 +170,7 @@ def get_course_sources(request):
 def get_jobs(request, filters: JobFilter = Form(...)):
     return (
         filters.filter(filter_job_queryset_for_request(request, Job.objects.all()))
+        .select_related("organization")
         .prefetch_related("skills", "occupations")
         .distinct()
     )
