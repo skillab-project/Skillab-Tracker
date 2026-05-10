@@ -7,9 +7,9 @@ from api.tasks.eures import backfill_eures_job_locations
 
 class Command(BaseCommand):
     help = (
-        "Backfill Job.location, Job.location_code, and NUTS labels for already "
-        "imported EURES jobs by mapping profile_addresses from the parquet file "
-        "to the matching job via euresId/source_id."
+        "Backfill Job.location and Job.location_code for already imported "
+        "EURES jobs by mapping profile_addresses from the parquet file to the "
+        "matching job via euresId/source_id."
     )
 
     def add_arguments(self, parser):

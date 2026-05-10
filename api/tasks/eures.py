@@ -71,7 +71,7 @@ JOB_UPDATE_FIELDS = [
 JOB_UPDATE_WITH_SOURCE_FIELDS = JOB_UPDATE_FIELDS + ["source"]
 
 ORGANIZATION_UPDATE_FIELDS = ["name"]
-LOCATION_UPDATE_FIELDS = ["location", "location_code", "nuts1", "nuts2", "nuts3"]
+LOCATION_UPDATE_FIELDS = ["location", "location_code"]
 
 
 def _truncate(value: Optional[str], max_length: int) -> Optional[str]:
