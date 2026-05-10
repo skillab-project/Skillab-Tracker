@@ -26,6 +26,7 @@ UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
 DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
+CODE_LIKE_CITY_RE = re.compile(r"^[A-Z]{2}\d{2,}$")
 
 PARQUET_COLUMNS = [
     "euresId",
@@ -50,6 +51,11 @@ ORGANIZATION_BACKFILL_COLUMNS = [
     "profile_company",
 ]
 
+LOCATION_BACKFILL_COLUMNS = [
+    "euresId",
+    "profile_addresses",
+]
+
 JOB_UPDATE_FIELDS = [
     "title",
     "description",
@@ -65,6 +71,7 @@ JOB_UPDATE_FIELDS = [
 JOB_UPDATE_WITH_SOURCE_FIELDS = JOB_UPDATE_FIELDS + ["source"]
 
 ORGANIZATION_UPDATE_FIELDS = ["name"]
+LOCATION_UPDATE_FIELDS = ["location", "location_code", "nuts1", "nuts2", "nuts3"]
 
 
 def _truncate(value: Optional[str], max_length: int) -> Optional[str]:
@@ -149,6 +156,14 @@ def _coerce_source_id(value: Any) -> Optional[str]:
 
 
 def _extract_address(value: Any) -> Dict[str, str]:
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if cleaned and cleaned[0] in "[{" and cleaned[-1] in "]}":
+            try:
+                value = json.loads(cleaned)
+            except json.JSONDecodeError:
+                value = None
+
     candidates: List[Dict[str, Any]] = []
     if isinstance(value, dict):
         candidates = [value]
@@ -177,18 +192,32 @@ def _extract_address(value: Any) -> Dict[str, str]:
     }
 
 
-def _format_location(address: Dict[str, str]) -> Optional[str]:
-    parts = [
-        part
-        for part in [address.get("city") or "", address.get("country_code") or ""]
-        if part
-    ]
+def _location_code_from_address(address: Dict[str, str]) -> Optional[str]:
+    country_code = (address.get("country_code") or "").strip().upper()
+    if country_code:
+        return country_code
 
-    if not parts and address.get("address_line") and address.get("country_code"):
-        parts = [address["address_line"], address["country_code"]]
+    region_code = (address.get("region_code") or "").strip().upper()
+    if len(region_code) >= 2 and region_code[:2].isalpha():
+        return region_code[:2]
 
-    if not parts:
+    return None
+
+
+def _is_code_like_city(value: str) -> bool:
+    return bool(CODE_LIKE_CITY_RE.fullmatch((value or "").strip().upper()))
+
+
+def _format_location(
+    address: Dict[str, str], location_code: Optional[str]
+) -> Optional[str]:
+    city = (address.get("city") or "").strip()
+    if not city or _is_code_like_city(city):
         return None
+
+    parts = [city]
+    if location_code:
+        parts.append(location_code)
 
     return ", ".join(parts)
 
@@ -288,13 +317,7 @@ def _job_kwargs_from_row(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return None
 
     description = _first_nonempty_string(row.get("profile_description"))
-    address = _extract_address(row.get("profile_addresses"))
-    country_code = address["country_code"].upper() or None
-    region_code = address["region_code"] or None
-    location = _format_location(address)
-    nuts1 = nuts2 = nuts3 = None
-    if location and country_code:
-        nuts1, nuts2, nuts3 = map_nuts_labels(location, country_code)
+    location_kwargs = _job_location_kwargs_from_row(row)
 
     job_type = _first_nonempty_string(row.get("profile_contractType"))
     if not job_type:
@@ -305,14 +328,27 @@ def _job_kwargs_from_row(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "description": description,
         "experience_level": _extract_experience_level(row.get("profile_experiences")),
         "type": job_type,
-        "location": location,
-        "location_code": _truncate(country_code or region_code, 255),
-        "nuts1": _truncate(nuts1, 255),
-        "nuts2": _truncate(nuts2, 255),
-        "nuts3": _truncate(nuts3, 255),
+        **location_kwargs,
         "upload_date": _parse_date(row.get("updateDate")),
         "source": SOURCE,
         "source_id": source_id,
+    }
+
+
+def _job_location_kwargs_from_row(row: Dict[str, Any]) -> Dict[str, Optional[str]]:
+    address = _extract_address(row.get("profile_addresses"))
+    location_code = _truncate(_location_code_from_address(address), 255)
+    location = _format_location(address, location_code)
+    nuts1 = nuts2 = nuts3 = None
+    if location and location_code:
+        nuts1, nuts2, nuts3 = map_nuts_labels(location, location_code)
+
+    return {
+        "location": location,
+        "location_code": location_code,
+        "nuts1": _truncate(nuts1, 255),
+        "nuts2": _truncate(nuts2, 255),
+        "nuts3": _truncate(nuts3, 255),
     }
 
 
@@ -958,6 +994,305 @@ def backfill_eures_job_organizations(
         "seen": seen,
         "updated_jobs": updated_jobs,
         "jobs_with_company": jobs_with_company,
+    }
+
+
+def _load_location_backfill_checkpoint(
+    checkpoint_file: Path, file_path: Path
+) -> Tuple[int, int, int, int, int, int, bool]:
+    if not checkpoint_file.exists():
+        return 0, 0, 0, 0, 0, 0, False
+
+    data = json.loads(checkpoint_file.read_text(encoding="utf-8"))
+    if data.get("version") != CHECKPOINT_VERSION:
+        raise ValueError("Unsupported EURES location backfill checkpoint version.")
+    if data.get("kind") not in (None, "location_backfill"):
+        raise ValueError("Checkpoint file is not for EURES location backfill.")
+    if data.get("file_path") not in (None, str(file_path)):
+        raise ValueError(
+            "Checkpoint file does not match the requested EURES location backfill file."
+        )
+
+    return (
+        int(data.get("row_group_index", 0)),
+        int(data.get("row_offset_in_group", 0)),
+        int(data.get("seen", 0)),
+        int(data.get("updated_jobs", 0)),
+        int(data.get("jobs_with_location_code", 0)),
+        int(data.get("jobs_with_location", 0)),
+        bool(data.get("completed", False)),
+    )
+
+
+def _write_location_backfill_checkpoint(
+    checkpoint_file: Path,
+    *,
+    file_path: Path,
+    row_group_index: int,
+    row_offset_in_group: int,
+    seen: int,
+    updated_jobs: int,
+    jobs_with_location_code: int,
+    jobs_with_location: int,
+    completed: bool,
+) -> None:
+    checkpoint_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp_file = checkpoint_file.with_name(f"{checkpoint_file.name}.tmp")
+    tmp_file.write_text(
+        json.dumps(
+            {
+                "version": CHECKPOINT_VERSION,
+                "kind": "location_backfill",
+                "file_path": str(file_path),
+                "row_group_index": row_group_index,
+                "row_offset_in_group": row_offset_in_group,
+                "seen": seen,
+                "updated_jobs": updated_jobs,
+                "jobs_with_location_code": jobs_with_location_code,
+                "jobs_with_location": jobs_with_location,
+                "completed": completed,
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    tmp_file.replace(checkpoint_file)
+
+
+def _backfill_location_batch(rows: Sequence[Dict[str, Any]]) -> Tuple[int, int, int]:
+    location_kwargs_by_source_id: Dict[str, Dict[str, Optional[str]]] = {}
+    source_ids: List[str] = []
+    seen_source_ids: Set[str] = set()
+
+    for row in rows:
+        source_id = _truncate(_coerce_source_id(row.get("euresId")), 255)
+        if not source_id or source_id in seen_source_ids:
+            continue
+
+        seen_source_ids.add(source_id)
+        source_ids.append(source_id)
+        location_kwargs_by_source_id[source_id] = _job_location_kwargs_from_row(row)
+
+    if not source_ids:
+        return 0, 0, 0
+
+    existing_jobs = _load_existing_eures_jobs(source_ids)
+    if not existing_jobs:
+        return 0, 0, 0
+
+    jobs_to_update: List[Job] = []
+    jobs_with_location_code = 0
+    jobs_with_location = 0
+
+    for source_id in source_ids:
+        job = existing_jobs.get(source_id)
+        if job is None:
+            continue
+
+        location_kwargs = location_kwargs_by_source_id[source_id]
+        if location_kwargs["location_code"] is not None:
+            jobs_with_location_code += 1
+        if location_kwargs["location"] is not None:
+            jobs_with_location += 1
+
+        has_changes = False
+        for field in LOCATION_UPDATE_FIELDS:
+            if getattr(job, field) != location_kwargs[field]:
+                setattr(job, field, location_kwargs[field])
+                has_changes = True
+        if has_changes:
+            jobs_to_update.append(job)
+
+    if jobs_to_update:
+        Job.objects.bulk_update(jobs_to_update, LOCATION_UPDATE_FIELDS)
+
+    return len(jobs_to_update), jobs_with_location_code, jobs_with_location
+
+
+def backfill_eures_job_locations(
+    *,
+    file_path: str | Path,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    limit: Optional[int] = None,
+    checkpoint_file: str | Path | None = None,
+    resume: bool = False,
+) -> Dict[str, int]:
+    try:
+        import pyarrow.parquet as pq
+    except ImportError as exc:
+        raise RuntimeError(
+            "pyarrow is required to backfill EURES locations from parquet files."
+        ) from exc
+
+    file_path = Path(file_path)
+    checkpoint_path = Path(checkpoint_file) if checkpoint_file is not None else None
+
+    if resume and checkpoint_path is None:
+        raise ValueError("Resume requires a checkpoint file.")
+
+    row_group_index = 0
+    row_offset_in_group = 0
+    seen = 0
+    updated_jobs = 0
+    jobs_with_location_code = 0
+    jobs_with_location = 0
+    checkpoint_completed = False
+
+    if resume and checkpoint_path is not None:
+        (
+            row_group_index,
+            row_offset_in_group,
+            seen,
+            updated_jobs,
+            jobs_with_location_code,
+            jobs_with_location,
+            checkpoint_completed,
+        ) = _load_location_backfill_checkpoint(checkpoint_path, file_path)
+
+    if checkpoint_completed:
+        logger.info(
+            "EURES location backfill already completed according to %s; nothing to do.",
+            checkpoint_path,
+        )
+        return {
+            "seen": 0,
+            "updated_jobs": 0,
+            "jobs_with_location_code": 0,
+            "jobs_with_location": 0,
+        }
+
+    if resume and (row_group_index or row_offset_in_group):
+        logger.info(
+            "Resuming EURES location backfill from checkpoint %s at row_group=%s row_offset_in_group=%s seen=%s updated_jobs=%s jobs_with_location_code=%s jobs_with_location=%s",
+            checkpoint_path,
+            row_group_index,
+            row_offset_in_group,
+            seen,
+            updated_jobs,
+            jobs_with_location_code,
+            jobs_with_location,
+        )
+    else:
+        logger.info("Starting EURES location backfill from %s", file_path)
+
+    parquet_file = pq.ParquetFile(file_path)
+    total_row_groups = parquet_file.metadata.num_row_groups
+    current_row_group_index = row_group_index
+    current_row_offset = row_offset_in_group
+    stopped_early = False
+
+    for current_row_group_index in range(row_group_index, total_row_groups):
+        rows_seen_in_group = 0
+        for record_batch in parquet_file.iter_batches(
+            batch_size=batch_size,
+            row_groups=[current_row_group_index],
+            columns=LOCATION_BACKFILL_COLUMNS,
+        ):
+            batch_rows = record_batch.to_pylist()
+            batch_size_raw = len(batch_rows)
+            batch_start_offset = rows_seen_in_group
+            rows_seen_in_group += batch_size_raw
+
+            if (
+                current_row_group_index == row_group_index
+                and rows_seen_in_group <= row_offset_in_group
+            ):
+                continue
+
+            if (
+                current_row_group_index == row_group_index
+                and row_offset_in_group > batch_start_offset
+            ):
+                batch_rows = batch_rows[row_offset_in_group - batch_start_offset :]
+
+            if limit is not None:
+                remaining = limit - seen
+                if remaining <= 0:
+                    break
+                batch_rows = batch_rows[:remaining]
+
+            if not batch_rows:
+                continue
+
+            (
+                updated_batch,
+                jobs_with_location_code_batch,
+                jobs_with_location_batch,
+            ) = _backfill_location_batch(batch_rows)
+
+            seen += len(batch_rows)
+            updated_jobs += updated_batch
+            jobs_with_location_code += jobs_with_location_code_batch
+            jobs_with_location += jobs_with_location_batch
+            current_row_offset = rows_seen_in_group
+
+            logger.info(
+                "EURES location backfill progress: row_group=%s/%s seen=%s updated_jobs=%s jobs_with_location_code=%s jobs_with_location=%s",
+                current_row_group_index + 1,
+                total_row_groups,
+                seen,
+                updated_jobs,
+                jobs_with_location_code,
+                jobs_with_location,
+            )
+
+            if checkpoint_path is not None:
+                _write_location_backfill_checkpoint(
+                    checkpoint_path,
+                    file_path=file_path,
+                    row_group_index=current_row_group_index,
+                    row_offset_in_group=current_row_offset,
+                    seen=seen,
+                    updated_jobs=updated_jobs,
+                    jobs_with_location_code=jobs_with_location_code,
+                    jobs_with_location=jobs_with_location,
+                    completed=False,
+                )
+
+            if limit is not None and seen >= limit:
+                stopped_early = True
+                break
+
+        if limit is not None and seen >= limit:
+            break
+
+        current_row_offset = 0
+
+    completed = limit is None and not stopped_early
+    checkpoint_row_group_index = current_row_group_index
+    checkpoint_row_offset = current_row_offset
+    if completed:
+        checkpoint_row_group_index = total_row_groups
+        checkpoint_row_offset = 0
+
+    if checkpoint_path is not None:
+        _write_location_backfill_checkpoint(
+            checkpoint_path,
+            file_path=file_path,
+            row_group_index=checkpoint_row_group_index,
+            row_offset_in_group=checkpoint_row_offset,
+            seen=seen,
+            updated_jobs=updated_jobs,
+            jobs_with_location_code=jobs_with_location_code,
+            jobs_with_location=jobs_with_location,
+            completed=completed,
+        )
+
+    logger.info(
+        "Finished EURES location backfill. seen=%s updated_jobs=%s jobs_with_location_code=%s jobs_with_location=%s completed=%s",
+        seen,
+        updated_jobs,
+        jobs_with_location_code,
+        jobs_with_location,
+        completed,
+    )
+
+    return {
+        "seen": seen,
+        "updated_jobs": updated_jobs,
+        "jobs_with_location_code": jobs_with_location_code,
+        "jobs_with_location": jobs_with_location,
     }
 
 

@@ -1,6 +1,8 @@
 from unittest import TestCase
 from django.test import Client
 
+from api.tasks.eures import _extract_address, _format_location, _location_code_from_address
+
 
 class JobsTest(TestCase):
     def setUp(self):
@@ -51,3 +53,51 @@ class JobsTest(TestCase):
                 course_ids.add(course["id"])
 
             page += 1
+
+
+class EuresLocationParsingTest(TestCase):
+    def test_extract_address_parses_stringified_json(self):
+        address = _extract_address(
+            '[{"countryCode": "DE", "regionCode": "DE300", "city": "Berlin", "addressLine": "", "postalCode": "12205"}]'
+        )
+
+        self.assertEqual(
+            address,
+            {
+                "country_code": "DE",
+                "region_code": "DE300",
+                "city": "Berlin",
+                "address_line": "",
+                "postal_code": "12205",
+            },
+        )
+
+    def test_location_code_prefers_country_code(self):
+        location_code = _location_code_from_address(
+            {"country_code": "DE", "region_code": "DE300"}
+        )
+
+        self.assertEqual(location_code, "DE")
+
+    def test_location_code_falls_back_to_region_prefix(self):
+        location_code = _location_code_from_address(
+            {"country_code": "", "region_code": "ES425"}
+        )
+
+        self.assertEqual(location_code, "ES")
+
+    def test_format_location_skips_code_like_city(self):
+        location = _format_location(
+            {"city": "ES425", "country_code": "ES"},
+            "ES",
+        )
+
+        self.assertIsNone(location)
+
+    def test_format_location_uses_city_and_location_code(self):
+        location = _format_location(
+            {"city": "Berlin", "country_code": "DE"},
+            "DE",
+        )
+
+        self.assertEqual(location, "Berlin, DE")
