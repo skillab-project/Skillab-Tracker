@@ -634,7 +634,6 @@ class Profile(models.Model):
                     "full_name",
                     "location",
                     "content",
-                    "occupation",
                 ],
             )
         ]
@@ -650,8 +649,10 @@ class Profile(models.Model):
     content = models.TextField(
         null=True, blank=True, help_text="The content of the user's profile."
     )
-    occupation = models.CharField(
-        null=True, blank=True, max_length=16384, help_text="Occupation of the user."
+    occupation = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Occupation payload of the user. This is source-dependent and may be a string or a list of URIs.",
     )
     city = models.CharField(
         null=True,

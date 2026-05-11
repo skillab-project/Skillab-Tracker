@@ -739,6 +739,7 @@ class ProfileSchema(ModelSchema):
         model = Profile
         exclude = ["search_vector"]
 
+    occupation: str | List[str] | None
     skills: List[str]
 
     @staticmethod
