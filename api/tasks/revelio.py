@@ -52,6 +52,11 @@ def _clean_value(value):
     return value
 
 
+def _default_revelio_occupation_value() -> List[str]:
+    # Revelio occupations are backfilled from the separate parquet file.
+    return []
+
+
 def _skip_json_array_separators(buffer: str, index: int) -> int:
     while index < len(buffer) and buffer[index] in " \t\r\n,[]":
         index += 1
@@ -271,7 +276,7 @@ def _profile_kwargs_from_row(row: Dict) -> Optional[Dict]:
         "full_name": _clean_value(row.get("fullname")),
         "location": _clean_value(row.get("user_country")),
         "content": _clean_value(row.get("profile_summary")),
-        "occupation": _clean_value(row.get("profile_title")),
+        "occupation": _default_revelio_occupation_value(),
         "city": _clean_value(row.get("city")),
         "company": _clean_value(row.get("company_name")),
         "country": _clean_value(row.get("country")),
