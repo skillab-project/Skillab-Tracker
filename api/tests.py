@@ -2,6 +2,7 @@ from unittest import TestCase
 from django.test import Client
 
 from api.tasks.eures import _extract_address, _format_location, _location_code_from_address
+from api.tasks.revelio_occupation_uris import _normalize_occupation_uris
 
 
 class JobsTest(TestCase):
@@ -101,3 +102,33 @@ class EuresLocationParsingTest(TestCase):
         )
 
         self.assertEqual(location, "Berlin, DE")
+
+
+class RevelioOccupationUrisTest(TestCase):
+    def test_normalize_occupation_uris_returns_clean_unique_list(self):
+        occupation_uris = _normalize_occupation_uris(
+            [
+                "http://data.europa.eu/esco/occupation/abc",
+                "http://data.europa.eu/esco/isco/C2144",
+                "http://data.europa.eu/esco/occupation/abc",
+                "",
+                None,
+            ]
+        )
+
+        self.assertEqual(
+            occupation_uris,
+            [
+                "http://data.europa.eu/esco/occupation/abc",
+                "http://data.europa.eu/esco/isco/C2144",
+            ],
+        )
+
+    def test_normalize_occupation_uris_uses_empty_list_for_null(self):
+        self.assertEqual(_normalize_occupation_uris(None), [])
+
+    def test_normalize_occupation_uris_wraps_single_string(self):
+        self.assertEqual(
+            _normalize_occupation_uris("http://data.europa.eu/esco/isco/C2330"),
+            ["http://data.europa.eu/esco/isco/C2330"],
+        )
