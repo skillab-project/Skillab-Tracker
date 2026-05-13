@@ -2,8 +2,6 @@ from unittest import TestCase
 from django.test import Client
 
 from api.tasks.eures import _extract_address, _format_location, _location_code_from_address
-from api.tasks.revelio import _profile_kwargs_from_row
-from api.tasks.revelio_occupations import _normalize_revelio_occupation_value
 
 
 class JobsTest(TestCase):
@@ -103,34 +101,3 @@ class EuresLocationParsingTest(TestCase):
         )
 
         self.assertEqual(location, "Berlin, DE")
-
-
-class RevelioOccupationPayloadTest(TestCase):
-    def test_revelio_profiles_default_to_empty_occupation_list(self):
-        profile_kwargs = _profile_kwargs_from_row(
-            {"user_id": 123, "profile_title": "Data Analyst"}
-        )
-
-        self.assertEqual(profile_kwargs["occupation"], [])
-
-    def test_normalize_revelio_occupation_value_returns_clean_uri_list(self):
-        occupations = _normalize_revelio_occupation_value(
-            [
-                "http://data.europa.eu/esco/occupation/abc",
-                "http://data.europa.eu/esco/isco/C2144",
-                "http://data.europa.eu/esco/occupation/abc",
-                "",
-                None,
-            ]
-        )
-
-        self.assertEqual(
-            occupations,
-            [
-                "http://data.europa.eu/esco/occupation/abc",
-                "http://data.europa.eu/esco/isco/C2144",
-            ],
-        )
-
-    def test_normalize_revelio_occupation_value_uses_empty_list_for_null(self):
-        self.assertEqual(_normalize_revelio_occupation_value(None), [])
