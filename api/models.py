@@ -653,6 +653,11 @@ class Profile(models.Model):
     occupation = models.CharField(
         null=True, blank=True, max_length=16384, help_text="Occupation of the user."
     )
+    occupation_uris = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Occupation URI list for profile sources that provide normalized occupations.",
+    )
     city = models.CharField(
         null=True,
         blank=True,
