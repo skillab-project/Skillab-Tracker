@@ -42,6 +42,15 @@ def logic_list_foreign_key(field: str, values: List[str] | None, logic: LogicEnu
     return ~q
 
 
+def logic_json_list_contains(field: str, values: List[str] | None, logic: LogicEnum) -> Q:
+    q = Q()
+    for value in values or []:
+        value_q = Q(**{f"{field}__contains": [value]})
+        q = (q & value_q) if logic == LogicEnum.and_ else (q | value_q)
+
+    return q
+
+
 class FilterKeywords(FilterSchema):
     keywords: List[str] = Field(
         None,
@@ -767,6 +776,19 @@ class ProfileFilter(FilterKeywords):
         description="The logic to use when filtering by skill IDs",
     )
 
+    occupation_uris: List[str] = Field(
+        None,
+        description="Only profiles that have these occupation URIs will be returned",
+        example=[
+            "http://data.europa.eu/esco/occupation/258e46f9-0075-4a2e-adae-1ff0477e0f30"
+        ],
+    )
+
+    occupation_uris_logic: LogicEnum = Field(
+        LogicEnum.or_,
+        description="The logic to use when filtering by occupation URIs",
+    )
+
     sources: List[str] = Field(
         None,
         q="source__in",
@@ -779,6 +801,14 @@ class ProfileFilter(FilterKeywords):
 
     def filter_skill_ids(self, values: List[str]) -> Q:
         return logic_list_foreign_key("skills__skill_id", values, self.skill_ids_logic)
+
+    def filter_occupation_uris_logic(self, _: LogicEnum) -> Q:
+        return Q()
+
+    def filter_occupation_uris(self, values: List[str]) -> Q:
+        return logic_json_list_contains(
+            "occupation_uris", values, self.occupation_uris_logic
+        )
 
 
 # ---------------------- Law Policies ----------------------

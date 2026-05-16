@@ -1,6 +1,7 @@
 from unittest import TestCase
 from django.test import Client
 
+from api.models import Profile
 from api.tasks.eures import _extract_address, _format_location, _location_code_from_address
 from api.tasks.revelio_occupation_uris import _normalize_occupation_uris
 
@@ -132,3 +133,27 @@ class RevelioOccupationUrisTest(TestCase):
             _normalize_occupation_uris("http://data.europa.eu/esco/isco/C2330"),
             ["http://data.europa.eu/esco/isco/C2330"],
         )
+
+    def test_profiles_endpoint_filters_by_occupation_uris(self):
+        occupation_uri = "http://data.europa.eu/esco/occupation/258e46f9-0075-4a2e-adae-1ff0477e0f30"
+        other_uri = "http://data.europa.eu/esco/occupation/other"
+        Profile.objects.create(
+            full_name="Matching profile",
+            source="revelio",
+            source_id="profile-1",
+            occupation_uris=[occupation_uri, "http://data.europa.eu/esco/isco/C2512"],
+        )
+        Profile.objects.create(
+            full_name="Other profile",
+            source="revelio",
+            source_id="profile-2",
+            occupation_uris=[other_uri],
+        )
+
+        response = Client().post(
+            "/api/profiles", data={"occupation_uris": [occupation_uri]}
+        )
+
+        self.assertEqual(response.status_code, 200)
+        profiles = response.json()["items"]
+        self.assertEqual([profile["source_id"] for profile in profiles], ["profile-1"])
