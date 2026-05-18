@@ -171,7 +171,7 @@ def get_jobs(request, filters: JobFilter = Form(...)):
     return (
         filters.filter(filter_job_queryset_for_request(request, Job.objects.all()))
         .select_related("organization")
-        .prefetch_related("skills", "occupations")
+        .prefetch_related("skills", "occupations", "sectors__sector")
         .distinct()
     )
 
@@ -191,7 +191,7 @@ def get_job_sources(request):
 def get_profiles(request, filters: ProfileFilter = Form(...)):
     return (
         filters.filter(filter_profile_queryset_for_request(request, Profile.objects.all()))
-        .prefetch_related("skills")
+        .prefetch_related("skills", "sectors__sector")
         .distinct()
     )
 

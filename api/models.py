@@ -91,6 +91,16 @@ class IscoOccupation(models.Model):
         return self.label
 
 
+class NaceSector(models.Model):
+    id = models.CharField(max_length=255, primary_key=True)
+    code = models.CharField(max_length=255, help_text="NACE sector code.")
+    label = models.CharField(max_length=2048, help_text="NACE sector label.")
+    level = models.PositiveSmallIntegerField(help_text="NACE level, e.g. 1 or 2.")
+
+    def __str__(self):
+        return self.label
+
+
 class Project(models.Model):
     class Meta:
         constraints = [
@@ -617,6 +627,29 @@ class JobOccupation(models.Model):
         return f"{self.occupation.label} - {self.job.title}"
 
 
+class JobSector(models.Model):
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["job", "sector"], name="unique_job_sector")
+        ]
+
+    job = models.ForeignKey(
+        Job,
+        on_delete=models.CASCADE,
+        related_name="sectors",
+        help_text="The job that is matched with a NACE sector.",
+    )
+    sector = models.ForeignKey(
+        NaceSector,
+        related_name="jobs",
+        on_delete=models.CASCADE,
+        help_text="The NACE sector that is matched with a job.",
+    )
+
+    def __str__(self):
+        return f"{self.sector.label} - {self.job.title}"
+
+
 class Profile(models.Model):
     class Meta:
         constraints = [
@@ -803,6 +836,31 @@ class ProfileSkill(models.Model):
 
     def __str__(self):
         return f"{self.skill.label} - {self.profile.full_name}"
+
+
+class ProfileSector(models.Model):
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["profile", "sector"], name="unique_profile_sector"
+            )
+        ]
+
+    profile = models.ForeignKey(
+        Profile,
+        on_delete=models.CASCADE,
+        related_name="sectors",
+        help_text="The profile that is matched with a NACE sector.",
+    )
+    sector = models.ForeignKey(
+        NaceSector,
+        related_name="profiles",
+        on_delete=models.CASCADE,
+        help_text="The NACE sector that is matched with a profile.",
+    )
+
+    def __str__(self):
+        return f"{self.sector.label} - {self.profile.full_name}"
 
 
 class LawPolicy(models.Model):
