@@ -648,6 +648,7 @@ class JobSchema(ModelSchema):
     organization: Optional[str]
     skills: List[str]
     occupations: List[str]
+    sectors: List[str]
 
     @staticmethod
     def resolve_organization(obj):
@@ -660,6 +661,10 @@ class JobSchema(ModelSchema):
     @staticmethod
     def resolve_occupations(obj):
         return obj.occupations.values_list("occupation_id", flat=True)
+
+    @staticmethod
+    def resolve_sectors(obj):
+        return obj.sectors.values_list("sector__label", flat=True).distinct()
 
 
 class JobFilter(FilterKeywords):
@@ -749,10 +754,15 @@ class ProfileSchema(ModelSchema):
         exclude = ["search_vector"]
 
     skills: List[str]
+    sectors: List[str]
 
     @staticmethod
     def resolve_skills(obj):
         return obj.skills.values_list("skill_id", flat=True)
+
+    @staticmethod
+    def resolve_sectors(obj):
+        return obj.sectors.values_list("sector__label", flat=True).distinct()
 
 
 class ProfileFilter(FilterKeywords):

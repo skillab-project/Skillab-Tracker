@@ -3,6 +3,10 @@ from django.test import Client
 
 from api.models import Profile
 from api.tasks.eures import _extract_address, _format_location, _location_code_from_address
+from api.tasks.nace_sectors import (
+    _occupation_uris_for_profile,
+    _sector_ids_for_occupation_uris,
+)
 from api.tasks.revelio_occupation_uris import _normalize_occupation_uris
 
 
@@ -157,3 +161,25 @@ class RevelioOccupationUrisTest(TestCase):
         self.assertEqual(response.status_code, 200)
         profiles = response.json()["items"]
         self.assertEqual([profile["source_id"] for profile in profiles], ["profile-1"])
+
+
+class NaceSectorMappingTest(TestCase):
+    def test_sector_ids_for_occupation_uris_deduplicates_labels(self):
+        sector_ids = _sector_ids_for_occupation_uris(
+            ["occupation-1", "occupation-2"],
+            {
+                "occupation-1": ["nace-lvl1:G", "nace-lvl2:G46"],
+                "occupation-2": ["nace-lvl1:G", "nace-lvl2:J62"],
+            },
+        )
+
+        self.assertEqual(sector_ids, ["nace-lvl1:G", "nace-lvl2:G46", "nace-lvl2:J62"])
+
+    def test_profile_occupation_uris_include_exact_text_match(self):
+        occupation_uris = _occupation_uris_for_profile(
+            ["occupation-uri-1"],
+            "Data scientist",
+            {"data scientist": ["occupation-uri-2"]},
+        )
+
+        self.assertEqual(occupation_uris, ["occupation-uri-1", "occupation-uri-2"])
