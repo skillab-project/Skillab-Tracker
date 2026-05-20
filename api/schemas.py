@@ -716,6 +716,20 @@ class JobFilter(FilterKeywords):
         example=[],
     )
 
+    organization_names: List[str] = Field(
+        None,
+        q="organization__name__in",
+        description="Jobs from organizations with these exact names will be returned",
+        example=["Example Company"],
+    )
+
+    sectors: List[str] = Field(
+        None,
+        q="sectors__sector__label__in",
+        description="Only jobs that have these sector labels will be returned",
+        example=["Manufacturing"],
+    )
+
     min_upload_date: date = Field(
         None,
         q="upload_date__gte",
