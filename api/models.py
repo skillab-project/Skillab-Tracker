@@ -658,7 +658,10 @@ class Profile(models.Model):
             )
         ]
 
-        indexes = [GinIndex(fields=["search_vector"])]
+        indexes = [
+            GinIndex(fields=["search_vector"]),
+            GinIndex(fields=["occupation_uris"], name="profile_occupation_uris_gin"),
+        ]
         triggers = [
             pgtrigger.UpdateSearchVector(
                 name="profile_search_vector",
