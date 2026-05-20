@@ -656,15 +656,26 @@ class JobSchema(ModelSchema):
 
     @staticmethod
     def resolve_skills(obj):
-        return obj.skills.values_list("skill_id", flat=True)
+        return [job_skill.skill_id for job_skill in obj.skills.all()]
 
     @staticmethod
     def resolve_occupations(obj):
-        return obj.occupations.values_list("occupation_id", flat=True)
+        return [
+            job_occupation.occupation_id
+            for job_occupation in obj.occupations.all()
+        ]
 
     @staticmethod
     def resolve_sectors(obj):
-        return obj.sectors.values_list("sector__label", flat=True).distinct()
+        sectors = []
+        seen = set()
+        for job_sector in obj.sectors.all():
+            label = job_sector.sector.label
+            if label in seen:
+                continue
+            seen.add(label)
+            sectors.append(label)
+        return sectors
 
 
 class JobFilter(FilterKeywords):
@@ -703,6 +714,20 @@ class JobFilter(FilterKeywords):
         q="organization_id__in",
         description="Jobs that are related to these organizations will be returned",
         example=[],
+    )
+
+    organization_names: List[str] = Field(
+        None,
+        q="organization__name__in",
+        description="Jobs from organizations with these exact names will be returned",
+        example=["Example Company"],
+    )
+
+    sectors: List[str] = Field(
+        None,
+        q="sectors__sector__label__in",
+        description="Only jobs that have these sector labels will be returned",
+        example=["Manufacturing"],
     )
 
     min_upload_date: date = Field(
@@ -758,11 +783,19 @@ class ProfileSchema(ModelSchema):
 
     @staticmethod
     def resolve_skills(obj):
-        return obj.skills.values_list("skill_id", flat=True)
+        return [profile_skill.skill_id for profile_skill in obj.skills.all()]
 
     @staticmethod
     def resolve_sectors(obj):
-        return obj.sectors.values_list("sector__label", flat=True).distinct()
+        sectors = []
+        seen = set()
+        for profile_sector in obj.sectors.all():
+            label = profile_sector.sector.label
+            if label in seen:
+                continue
+            seen.add(label)
+            sectors.append(label)
+        return sectors
 
 
 class ProfileFilter(FilterKeywords):
