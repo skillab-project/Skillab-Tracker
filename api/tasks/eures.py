@@ -2,7 +2,7 @@ import json
 import logging
 import re
 import unicodedata
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -54,6 +54,11 @@ ORGANIZATION_BACKFILL_COLUMNS = [
 LOCATION_BACKFILL_COLUMNS = [
     "euresId",
     "profile_addresses",
+]
+
+UPLOAD_DATE_BACKFILL_COLUMNS = [
+    "euresId",
+    "updateDate",
 ]
 
 JOB_UPDATE_FIELDS = [
@@ -134,6 +139,12 @@ def _first_nonempty_string(value: Any) -> Optional[str]:
 
 
 def _parse_date(value: Any) -> Optional[date]:
+    if isinstance(value, datetime):
+        return value.date()
+
+    if isinstance(value, date):
+        return value
+
     for item in _flatten_strings(value):
         match = DATE_RE.search(item)
         if not match:
@@ -1293,6 +1304,285 @@ def backfill_eures_job_locations(
         "updated_jobs": updated_jobs,
         "jobs_with_location_code": jobs_with_location_code,
         "jobs_with_location": jobs_with_location,
+    }
+
+
+def _load_upload_date_backfill_checkpoint(
+    checkpoint_file: Path, file_path: Path
+) -> Tuple[int, int, int, int, int, bool]:
+    if not checkpoint_file.exists():
+        return 0, 0, 0, 0, 0, False
+
+    data = json.loads(checkpoint_file.read_text(encoding="utf-8"))
+    if data.get("version") != CHECKPOINT_VERSION:
+        raise ValueError("Unsupported EURES upload date backfill checkpoint version.")
+    if data.get("kind") not in (None, "upload_date_backfill"):
+        raise ValueError("Checkpoint file is not for EURES upload date backfill.")
+    if data.get("file_path") not in (None, str(file_path)):
+        raise ValueError(
+            "Checkpoint file does not match the requested EURES upload date backfill file."
+        )
+
+    return (
+        int(data.get("row_group_index", 0)),
+        int(data.get("row_offset_in_group", 0)),
+        int(data.get("seen", 0)),
+        int(data.get("updated_jobs", 0)),
+        int(data.get("jobs_with_update_date", 0)),
+        bool(data.get("completed", False)),
+    )
+
+
+def _write_upload_date_backfill_checkpoint(
+    checkpoint_file: Path,
+    *,
+    file_path: Path,
+    row_group_index: int,
+    row_offset_in_group: int,
+    seen: int,
+    updated_jobs: int,
+    jobs_with_update_date: int,
+    completed: bool,
+) -> None:
+    checkpoint_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp_file = checkpoint_file.with_name(f"{checkpoint_file.name}.tmp")
+    tmp_file.write_text(
+        json.dumps(
+            {
+                "version": CHECKPOINT_VERSION,
+                "kind": "upload_date_backfill",
+                "file_path": str(file_path),
+                "row_group_index": row_group_index,
+                "row_offset_in_group": row_offset_in_group,
+                "seen": seen,
+                "updated_jobs": updated_jobs,
+                "jobs_with_update_date": jobs_with_update_date,
+                "completed": completed,
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    tmp_file.replace(checkpoint_file)
+
+
+def _backfill_upload_date_batch(rows: Sequence[Dict[str, Any]]) -> Tuple[int, int]:
+    upload_dates_by_source_id: Dict[str, date] = {}
+    source_ids: List[str] = []
+    seen_source_ids: Set[str] = set()
+
+    for row in rows:
+        source_id = _truncate(_coerce_source_id(row.get("euresId")), 255)
+        if not source_id or source_id in seen_source_ids:
+            continue
+
+        upload_date = _parse_date(row.get("updateDate"))
+        if upload_date is None:
+            continue
+
+        seen_source_ids.add(source_id)
+        source_ids.append(source_id)
+        upload_dates_by_source_id[source_id] = upload_date
+
+    if not source_ids:
+        return 0, 0
+
+    existing_jobs = _load_existing_eures_jobs(source_ids)
+    if not existing_jobs:
+        return 0, 0
+
+    jobs_to_update: List[Job] = []
+    jobs_with_update_date = 0
+
+    for source_id in source_ids:
+        job = existing_jobs.get(source_id)
+        if job is None:
+            continue
+
+        upload_date = upload_dates_by_source_id[source_id]
+        jobs_with_update_date += 1
+        if job.upload_date != upload_date:
+            job.upload_date = upload_date
+            jobs_to_update.append(job)
+
+    if jobs_to_update:
+        Job.objects.bulk_update(jobs_to_update, ["upload_date"])
+
+    return len(jobs_to_update), jobs_with_update_date
+
+
+def backfill_eures_upload_dates(
+    *,
+    file_path: str | Path,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    limit: Optional[int] = None,
+    checkpoint_file: str | Path | None = None,
+    resume: bool = False,
+) -> Dict[str, int]:
+    try:
+        import pyarrow.parquet as pq
+    except ImportError as exc:
+        raise RuntimeError(
+            "pyarrow is required to backfill EURES upload dates from parquet files."
+        ) from exc
+
+    file_path = Path(file_path)
+    checkpoint_path = Path(checkpoint_file) if checkpoint_file is not None else None
+
+    if resume and checkpoint_path is None:
+        raise ValueError("Resume requires a checkpoint file.")
+
+    row_group_index = 0
+    row_offset_in_group = 0
+    seen = 0
+    updated_jobs = 0
+    jobs_with_update_date = 0
+    checkpoint_completed = False
+
+    if resume and checkpoint_path is not None:
+        (
+            row_group_index,
+            row_offset_in_group,
+            seen,
+            updated_jobs,
+            jobs_with_update_date,
+            checkpoint_completed,
+        ) = _load_upload_date_backfill_checkpoint(checkpoint_path, file_path)
+
+    if checkpoint_completed:
+        logger.info(
+            "EURES upload date backfill already completed according to %s; nothing to do.",
+            checkpoint_path,
+        )
+        return {
+            "seen": 0,
+            "updated_jobs": 0,
+            "jobs_with_update_date": 0,
+        }
+
+    if resume and (row_group_index or row_offset_in_group):
+        logger.info(
+            "Resuming EURES upload date backfill from checkpoint %s at row_group=%s row_offset_in_group=%s seen=%s updated_jobs=%s jobs_with_update_date=%s",
+            checkpoint_path,
+            row_group_index,
+            row_offset_in_group,
+            seen,
+            updated_jobs,
+            jobs_with_update_date,
+        )
+    else:
+        logger.info("Starting EURES upload date backfill from %s", file_path)
+
+    parquet_file = pq.ParquetFile(file_path)
+    total_row_groups = parquet_file.metadata.num_row_groups
+    current_row_group_index = row_group_index
+    current_row_offset = row_offset_in_group
+    stopped_early = False
+
+    for current_row_group_index in range(row_group_index, total_row_groups):
+        rows_seen_in_group = 0
+        for record_batch in parquet_file.iter_batches(
+            batch_size=batch_size,
+            row_groups=[current_row_group_index],
+            columns=UPLOAD_DATE_BACKFILL_COLUMNS,
+        ):
+            batch_rows = record_batch.to_pylist()
+            batch_size_raw = len(batch_rows)
+            batch_start_offset = rows_seen_in_group
+            rows_seen_in_group += batch_size_raw
+
+            if (
+                current_row_group_index == row_group_index
+                and rows_seen_in_group <= row_offset_in_group
+            ):
+                continue
+
+            if (
+                current_row_group_index == row_group_index
+                and row_offset_in_group > batch_start_offset
+            ):
+                batch_rows = batch_rows[row_offset_in_group - batch_start_offset :]
+
+            if limit is not None:
+                remaining = limit - seen
+                if remaining <= 0:
+                    break
+                batch_rows = batch_rows[:remaining]
+
+            if not batch_rows:
+                continue
+
+            updated_batch, jobs_with_update_date_batch = _backfill_upload_date_batch(
+                batch_rows
+            )
+
+            seen += len(batch_rows)
+            updated_jobs += updated_batch
+            jobs_with_update_date += jobs_with_update_date_batch
+            current_row_offset = rows_seen_in_group
+
+            logger.info(
+                "EURES upload date backfill progress: row_group=%s/%s seen=%s updated_jobs=%s jobs_with_update_date=%s",
+                current_row_group_index + 1,
+                total_row_groups,
+                seen,
+                updated_jobs,
+                jobs_with_update_date,
+            )
+
+            if checkpoint_path is not None:
+                _write_upload_date_backfill_checkpoint(
+                    checkpoint_path,
+                    file_path=file_path,
+                    row_group_index=current_row_group_index,
+                    row_offset_in_group=current_row_offset,
+                    seen=seen,
+                    updated_jobs=updated_jobs,
+                    jobs_with_update_date=jobs_with_update_date,
+                    completed=False,
+                )
+
+            if limit is not None and seen >= limit:
+                stopped_early = True
+                break
+
+        if limit is not None and seen >= limit:
+            break
+
+        current_row_offset = 0
+
+    completed = limit is None and not stopped_early
+    checkpoint_row_group_index = current_row_group_index
+    checkpoint_row_offset = current_row_offset
+    if completed:
+        checkpoint_row_group_index = total_row_groups
+        checkpoint_row_offset = 0
+
+    if checkpoint_path is not None:
+        _write_upload_date_backfill_checkpoint(
+            checkpoint_path,
+            file_path=file_path,
+            row_group_index=checkpoint_row_group_index,
+            row_offset_in_group=checkpoint_row_offset,
+            seen=seen,
+            updated_jobs=updated_jobs,
+            jobs_with_update_date=jobs_with_update_date,
+            completed=completed,
+        )
+
+    logger.info(
+        "Finished EURES upload date backfill. seen=%s updated_jobs=%s jobs_with_update_date=%s completed=%s",
+        seen,
+        updated_jobs,
+        jobs_with_update_date,
+        completed,
+    )
+
+    return {
+        "seen": seen,
+        "updated_jobs": updated_jobs,
+        "jobs_with_update_date": jobs_with_update_date,
     }
 
 
