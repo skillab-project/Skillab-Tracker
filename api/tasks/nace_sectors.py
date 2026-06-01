@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from xml.etree import ElementTree as ET
 
+from django.db import connection
 from django.db.models import Q
 
 from api.models import (
@@ -27,6 +28,11 @@ TARGETS = {"all", "jobs", "profiles"}
 PHASE_JOBS = "jobs"
 PHASE_PROFILES = "profiles"
 PHASE_COMPLETED = "completed"
+LEGACY_MAPPING_HEADERS = frozenset(
+    {"occupation", "nace_lvl1", "nace_lvl1_label", "nace_lvl2", "nace_lvl2_label"}
+)
+EURES_MAPPING_HEADERS = frozenset({"ESCO URI", "NACE code", "NACE title"})
+SUPPORTED_MAPPING_HEADERS = (EURES_MAPPING_HEADERS, LEGACY_MAPPING_HEADERS)
 
 XLSX_NS = {
     "main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
@@ -87,33 +93,10 @@ def _xlsx_cell_value(
     return value_node.text if value_node is not None and value_node.text else ""
 
 
-def _read_xlsx_rows(file_path: Path) -> List[Dict[str, str]]:
-    with zipfile.ZipFile(file_path) as archive:
-        names = archive.namelist()
-        shared_strings: List[str] = []
-        if "xl/sharedStrings.xml" in names:
-            shared_root = ET.fromstring(archive.read("xl/sharedStrings.xml"))
-            shared_strings = [
-                "".join(item.itertext())
-                for item in shared_root.findall("main:si", XLSX_NS)
-            ]
-
-        workbook = ET.fromstring(archive.read("xl/workbook.xml"))
-        rels = ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
-        rel_map = {rel.attrib["Id"]: rel.attrib["Target"] for rel in rels}
-        first_sheet = workbook.find("main:sheets/main:sheet", XLSX_NS)
-        if first_sheet is None:
-            raise ValueError("The NACE mapping workbook has no sheets.")
-
-        relationship_id = first_sheet.attrib[
-            "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
-        ]
-        sheet_target = rel_map[relationship_id].lstrip("/")
-        sheet_path = (
-            sheet_target if sheet_target.startswith("xl/") else f"xl/{sheet_target}"
-        )
-        sheet_root = ET.fromstring(archive.read(sheet_path))
-
+def _parsed_rows_from_sheet(
+    sheet_root: ET.Element,
+    shared_strings: Sequence[str],
+) -> List[List[str]]:
     parsed_rows: List[List[str]] = []
     for row in sheet_root.findall("main:sheetData/main:row", XLSX_NS):
         values: List[str] = []
@@ -126,7 +109,12 @@ def _read_xlsx_rows(file_path: Path) -> List[Dict[str, str]]:
                 _xlsx_cell_value(cell, shared_strings)
             )
         parsed_rows.append(values)
+    return parsed_rows
 
+
+def _rows_from_parsed_rows(
+    parsed_rows: Sequence[Sequence[str]],
+) -> List[Dict[str, str]]:
     if not parsed_rows:
         return []
 
@@ -144,9 +132,68 @@ def _read_xlsx_rows(file_path: Path) -> List[Dict[str, str]]:
     return rows
 
 
+def _read_xlsx_rows(file_path: Path) -> List[Dict[str, str]]:
+    with zipfile.ZipFile(file_path) as archive:
+        names = archive.namelist()
+        shared_strings: List[str] = []
+        if "xl/sharedStrings.xml" in names:
+            shared_root = ET.fromstring(archive.read("xl/sharedStrings.xml"))
+            shared_strings = [
+                "".join(item.itertext())
+                for item in shared_root.findall("main:si", XLSX_NS)
+            ]
+
+        workbook = ET.fromstring(archive.read("xl/workbook.xml"))
+        rels = ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
+        rel_map = {rel.attrib["Id"]: rel.attrib["Target"] for rel in rels}
+        sheets = workbook.findall("main:sheets/main:sheet", XLSX_NS)
+        if not sheets:
+            raise ValueError("The NACE mapping workbook has no sheets.")
+
+        for sheet in sheets:
+            relationship_id = sheet.attrib[
+                "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+            ]
+            sheet_target = rel_map[relationship_id].lstrip("/")
+            sheet_path = (
+                sheet_target
+                if sheet_target.startswith("xl/")
+                else f"xl/{sheet_target}"
+            )
+            sheet_root = ET.fromstring(archive.read(sheet_path))
+            parsed_rows = _parsed_rows_from_sheet(sheet_root, shared_strings)
+            if not parsed_rows:
+                continue
+
+            headers = set(parsed_rows[0])
+            if any(required.issubset(headers) for required in SUPPORTED_MAPPING_HEADERS):
+                return _rows_from_parsed_rows(parsed_rows)
+
+    supported_headers = " or ".join(
+        ", ".join(sorted(headers)) for headers in SUPPORTED_MAPPING_HEADERS
+    )
+    raise ValueError(
+        "The NACE mapping workbook does not contain a supported mapping sheet. "
+        f"Expected headers: {supported_headers}."
+    )
+
+
 def _sector_id(level: int, code: str, label: str) -> str:
     value = code or label
     return f"nace-lvl{level}:{value}"
+
+
+def _nace_level_from_code(code: str) -> int:
+    code = _normalize_text(code).upper()
+    if not code:
+        return 0
+
+    if "." in code:
+        suffix = "".join(code.split(".", 1)[1].split("."))
+        return 4 if len(suffix) >= 2 else 3
+
+    remainder = code[1:] if code[0].isalpha() else code
+    return 2 if any(char.isdigit() for char in remainder) else 1
 
 
 def load_nace_sector_mapping(
@@ -157,6 +204,26 @@ def load_nace_sector_mapping(
     sector_records: Dict[str, SectorRecord] = {}
 
     for row in rows:
+        if "ESCO URI" in row:
+            occupation_uri = _normalize_text(row.get("ESCO URI"))
+            code = _normalize_text(row.get("NACE code"))
+            label = _normalize_text(row.get("NACE title"))
+            if not occupation_uri or not label:
+                continue
+
+            level = _nace_level_from_code(code)
+            sector_id = _sector_id(level, code, label)
+            sector_records[sector_id] = SectorRecord(
+                id=sector_id,
+                code=code,
+                label=label,
+                level=level,
+            )
+            sectors_by_occupation.setdefault(occupation_uri, [])
+            if sector_id not in sectors_by_occupation[occupation_uri]:
+                sectors_by_occupation[occupation_uri].append(sector_id)
+            continue
+
         occupation_uri = _normalize_text(row.get("occupation"))
         if not occupation_uri:
             continue
@@ -179,6 +246,25 @@ def load_nace_sector_mapping(
                 sectors_by_occupation[occupation_uri].append(sector_id)
 
     return sectors_by_occupation, sector_records
+
+
+def _replace_existing_sector_data(target: str) -> None:
+    models = []
+    if target in ("all", "jobs"):
+        models.append(JobSector)
+    if target in ("all", "profiles"):
+        models.append(ProfileSector)
+    if target == "all":
+        models.append(NaceSector)
+
+    if not models:
+        return
+
+    table_names = ", ".join(
+        connection.ops.quote_name(model._meta.db_table) for model in models
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(f"TRUNCATE TABLE {table_names} RESTART IDENTITY")
 
 
 def _upsert_sectors(sector_records: Dict[str, SectorRecord]) -> int:
@@ -319,6 +405,7 @@ def _initial_state(file_path: Path, target: str) -> Dict[str, Any]:
         "profile_sector_links": 0,
         "jobs_with_sectors": 0,
         "profiles_with_sectors": 0,
+        "replace_existing": False,
         "completed": False,
     }
 
@@ -370,9 +457,12 @@ def backfill_nace_sectors(
     limit: Optional[int] = None,
     checkpoint_file: str | Path | None = None,
     resume: bool = False,
+    replace_existing: bool = False,
 ) -> Dict[str, int | str | bool]:
     if target not in TARGETS:
         raise ValueError(f"Unsupported target: {target}")
+    if replace_existing and limit is not None:
+        raise ValueError("replace_existing cannot be combined with limit.")
 
     file_path = Path(file_path)
     checkpoint_path = Path(checkpoint_file) if checkpoint_file is not None else None
@@ -380,14 +470,25 @@ def backfill_nace_sectors(
     if resume and checkpoint_path is None:
         raise ValueError("Resume requires a checkpoint file.")
 
-    sectors_by_occupation, sector_records = load_nace_sector_mapping(file_path)
-    upserted_sectors = _upsert_sectors(sector_records)
-    occupation_text_map = _build_occupation_text_map(list(sectors_by_occupation))
-
     if resume and checkpoint_path is not None:
         state = _load_checkpoint(checkpoint_path, file_path, target)
     else:
         state = _initial_state(file_path, target)
+
+    if resume and bool(state.get("replace_existing")) != replace_existing:
+        raise ValueError(
+            "Checkpoint replace_existing value does not match the requested run."
+        )
+
+    sectors_by_occupation, sector_records = load_nace_sector_mapping(file_path)
+    if replace_existing and not resume:
+        state["replace_existing"] = True
+        _replace_existing_sector_data(target)
+        if checkpoint_path is not None:
+            _write_checkpoint(checkpoint_path, state)
+
+    upserted_sectors = _upsert_sectors(sector_records)
+    occupation_text_map = _build_occupation_text_map(list(sectors_by_occupation))
 
     if state["completed"]:
         logger.info(
