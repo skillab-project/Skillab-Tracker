@@ -46,20 +46,32 @@ class Command(BaseCommand):
             action="store_true",
             help="Resume from the checkpoint file instead of starting a new run.",
         )
+        parser.add_argument(
+            "--replace-existing",
+            action="store_true",
+            help=(
+                "Clear existing sector links before rebuilding them. Cannot be used "
+                "with --limit."
+            ),
+        )
 
     def handle(self, *args, **options):
         file_path = Path(options["file_path"])
         if not file_path.exists():
             raise CommandError(f"File not found: {file_path}")
 
-        result = backfill_nace_sectors(
-            file_path=file_path,
-            target=options["target"],
-            batch_size=options["batch_size"],
-            limit=options["limit"],
-            checkpoint_file=options["checkpoint_file"],
-            resume=options["resume"],
-        )
+        try:
+            result = backfill_nace_sectors(
+                file_path=file_path,
+                target=options["target"],
+                batch_size=options["batch_size"],
+                limit=options["limit"],
+                checkpoint_file=options["checkpoint_file"],
+                resume=options["resume"],
+                replace_existing=options["replace_existing"],
+            )
+        except ValueError as exc:
+            raise CommandError(str(exc)) from exc
 
         self.stdout.write(
             self.style.SUCCESS(
@@ -67,6 +79,7 @@ class Command(BaseCommand):
                 f"target={options['target']} "
                 f"phase={result['phase']} "
                 f"completed={result['completed']} "
+                f"replace_existing={options['replace_existing']} "
                 f"upserted_sectors={result['upserted_sectors']} "
                 f"seen_job_occupations={result['seen_job_occupations']} "
                 f"seen_profiles={result['seen_profiles']} "
