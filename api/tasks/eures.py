@@ -1,8 +1,10 @@
+import csv
 import json
 import logging
 import re
 import unicodedata
 from datetime import date, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -10,7 +12,6 @@ from django.db import transaction
 
 from api.models import EscoSkill, IscoOccupation, Job, JobOccupation, JobSkill, Organization
 from api.tasks._helpers import get_skills_from_iterable
-from api.tasks._nuts_mapper import map_nuts_labels
 
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,7 @@ CHECKPOINT_VERSION = 1
 DEFAULT_BATCH_SIZE = 1000
 SKILL_URI_PREFIX = "http://data.europa.eu/esco/skill/"
 OCCUPATION_URI_PREFIX = "http://data.europa.eu/esco/occupation/"
+NUTS_FILE = Path(__file__).resolve().parent / "data" / "nuts_official_2024.csv"
 UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
@@ -56,6 +58,11 @@ LOCATION_BACKFILL_COLUMNS = [
     "profile_addresses",
 ]
 
+NUTS_BACKFILL_COLUMNS = [
+    "euresId",
+    "profile_addresses",
+]
+
 UPLOAD_DATE_BACKFILL_COLUMNS = [
     "euresId",
     "updateDate",
@@ -77,6 +84,7 @@ JOB_UPDATE_WITH_SOURCE_FIELDS = JOB_UPDATE_FIELDS + ["source"]
 
 ORGANIZATION_UPDATE_FIELDS = ["name"]
 LOCATION_UPDATE_FIELDS = ["location", "location_code"]
+NUTS_UPDATE_FIELDS = ["nuts1", "nuts2", "nuts3"]
 
 
 def _truncate(value: Optional[str], max_length: int) -> Optional[str]:
@@ -166,7 +174,17 @@ def _coerce_source_id(value: Any) -> Optional[str]:
     return _first_nonempty_string(value)
 
 
-def _extract_address(value: Any) -> Dict[str, str]:
+def _empty_address() -> Dict[str, str]:
+    return {
+        "country_code": "",
+        "region_code": "",
+        "city": "",
+        "address_line": "",
+        "postal_code": "",
+    }
+
+
+def _extract_addresses(value: Any) -> List[Dict[str, str]]:
     if isinstance(value, str):
         cleaned = value.strip()
         if cleaned and cleaned[0] in "[{" and cleaned[-1] in "]}":
@@ -181,26 +199,109 @@ def _extract_address(value: Any) -> Dict[str, str]:
     elif isinstance(value, list):
         candidates = [item for item in value if isinstance(item, dict)]
 
+    addresses: List[Dict[str, str]] = []
     for candidate in candidates:
         if any(
             candidate.get(key)
             for key in ("countryCode", "regionCode", "city", "addressLine")
         ):
-            return {
-                "country_code": (candidate.get("countryCode") or "").strip(),
-                "region_code": (candidate.get("regionCode") or "").strip(),
-                "city": (candidate.get("city") or "").strip(),
-                "address_line": (candidate.get("addressLine") or "").strip(),
-                "postal_code": (candidate.get("postalCode") or "").strip(),
-            }
+            addresses.append(
+                {
+                    "country_code": (candidate.get("countryCode") or "").strip(),
+                    "region_code": (candidate.get("regionCode") or "").strip(),
+                    "city": (candidate.get("city") or "").strip(),
+                    "address_line": (candidate.get("addressLine") or "").strip(),
+                    "postal_code": (candidate.get("postalCode") or "").strip(),
+                }
+            )
 
-    return {
-        "country_code": "",
-        "region_code": "",
-        "city": "",
-        "address_line": "",
-        "postal_code": "",
-    }
+    return addresses
+
+
+def _extract_address(value: Any) -> Dict[str, str]:
+    addresses = _extract_addresses(value)
+    return addresses[0] if addresses else _empty_address()
+
+
+@lru_cache(maxsize=1)
+def _load_nuts_labels_by_code() -> Dict[str, Tuple[int, str]]:
+    labels_by_code: Dict[str, Tuple[int, str]] = {}
+    if not NUTS_FILE.exists():
+        return labels_by_code
+
+    with NUTS_FILE.open(encoding="utf-8", newline="") as file:
+        for row in csv.DictReader(file):
+            code = (row.get("nuts_code") or "").strip().upper()
+            label = (row.get("nuts_label") or "").strip()
+            if not code or not label:
+                continue
+            try:
+                level = int((row.get("nuts_level") or "").strip())
+            except ValueError:
+                continue
+            if level not in {1, 2, 3}:
+                continue
+            labels_by_code[code] = (level, label)
+
+    return labels_by_code
+
+
+def _nuts_labels_from_region_code(
+    region_code: Optional[str], country_code: Optional[str]
+) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    _ = country_code  # regionCode is the authoritative EURES NUTS key.
+    code = (region_code or "").strip().upper()
+    if not code:
+        return None, None, None
+
+    labels_by_code = _load_nuts_labels_by_code()
+    match = labels_by_code.get(code)
+    if match is None:
+        return None, None, None
+
+    level, label = match
+    if level == 1:
+        return label, None, None
+    if level == 2:
+        nuts1 = labels_by_code.get(code[:3], (None, None))[1]
+        return nuts1, label, None
+
+    nuts1 = labels_by_code.get(code[:3], (None, None))[1]
+    nuts2 = labels_by_code.get(code[:4], (None, None))[1]
+    return nuts1, nuts2, label
+
+
+def _candidate_region_codes_from_address(address: Dict[str, str]) -> List[str]:
+    candidates = []
+    region_code = (address.get("region_code") or "").strip().upper()
+    if region_code:
+        candidates.append(region_code)
+
+    city = (address.get("city") or "").strip().upper()
+    if _is_code_like_city(city):
+        candidates.append(city)
+
+    return list(dict.fromkeys(candidates))
+
+
+def _nuts_labels_from_addresses(
+    addresses: Sequence[Dict[str, str]], location_code: Optional[str]
+) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    best_match: Tuple[Optional[str], Optional[str], Optional[str]] = (None, None, None)
+    best_level = 0
+
+    for address in addresses:
+        country_code = address.get("country_code") or location_code
+        for region_code in _candidate_region_codes_from_address(address):
+            labels = _nuts_labels_from_region_code(region_code, country_code)
+            level = sum(1 for value in labels if value)
+            if level > best_level:
+                best_match = labels
+                best_level = level
+                if best_level == 3:
+                    return best_match
+
+    return best_match
 
 
 def _location_code_from_address(address: Dict[str, str]) -> Optional[str]:
@@ -347,12 +448,11 @@ def _job_kwargs_from_row(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 def _job_location_kwargs_from_row(row: Dict[str, Any]) -> Dict[str, Optional[str]]:
-    address = _extract_address(row.get("profile_addresses"))
+    addresses = _extract_addresses(row.get("profile_addresses"))
+    address = addresses[0] if addresses else _empty_address()
     location_code = _truncate(_location_code_from_address(address), 255)
     location = _format_location(address, location_code)
-    nuts1 = nuts2 = nuts3 = None
-    if location and location_code:
-        nuts1, nuts2, nuts3 = map_nuts_labels(location, location_code)
+    nuts1, nuts2, nuts3 = _nuts_labels_from_addresses(addresses, location_code)
 
     return {
         "location": location,
@@ -1304,6 +1404,334 @@ def backfill_eures_job_locations(
         "updated_jobs": updated_jobs,
         "jobs_with_location_code": jobs_with_location_code,
         "jobs_with_location": jobs_with_location,
+    }
+
+
+def _load_nuts_backfill_checkpoint(
+    checkpoint_file: Path, file_path: Path
+) -> Tuple[int, int, int, int, int, int, bool, bool]:
+    if not checkpoint_file.exists():
+        return 0, 0, 0, 0, 0, 0, False, False
+
+    data = json.loads(checkpoint_file.read_text(encoding="utf-8"))
+    if data.get("version") != CHECKPOINT_VERSION:
+        raise ValueError("Unsupported EURES NUTS backfill checkpoint version.")
+    if data.get("kind") != "nuts_backfill":
+        raise ValueError("Checkpoint file is not for EURES NUTS backfill.")
+    if data.get("file_path") != str(file_path):
+        raise ValueError(
+            "Checkpoint file does not match the requested EURES NUTS backfill file."
+        )
+
+    return (
+        int(data.get("row_group_index", 0)),
+        int(data.get("row_offset_in_group", 0)),
+        int(data.get("seen", 0)),
+        int(data.get("updated_jobs", 0)),
+        int(data.get("jobs_with_nuts", 0)),
+        int(data.get("cleared_jobs", 0)),
+        bool(data.get("replace_existing", False)),
+        bool(data.get("completed", False)),
+    )
+
+
+def _write_nuts_backfill_checkpoint(
+    checkpoint_file: Path,
+    *,
+    file_path: Path,
+    row_group_index: int,
+    row_offset_in_group: int,
+    seen: int,
+    updated_jobs: int,
+    jobs_with_nuts: int,
+    cleared_jobs: int,
+    replace_existing: bool,
+    completed: bool,
+) -> None:
+    checkpoint_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp_file = checkpoint_file.with_name(f"{checkpoint_file.name}.tmp")
+    tmp_file.write_text(
+        json.dumps(
+            {
+                "version": CHECKPOINT_VERSION,
+                "kind": "nuts_backfill",
+                "file_path": str(file_path),
+                "row_group_index": row_group_index,
+                "row_offset_in_group": row_offset_in_group,
+                "seen": seen,
+                "updated_jobs": updated_jobs,
+                "jobs_with_nuts": jobs_with_nuts,
+                "cleared_jobs": cleared_jobs,
+                "replace_existing": replace_existing,
+                "completed": completed,
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    tmp_file.replace(checkpoint_file)
+
+
+def _backfill_nuts_batch(rows: Sequence[Dict[str, Any]]) -> Tuple[int, int]:
+    nuts_kwargs_by_source_id: Dict[str, Dict[str, Optional[str]]] = {}
+    source_ids: List[str] = []
+    seen_source_ids: Set[str] = set()
+
+    for row in rows:
+        source_id = _truncate(_coerce_source_id(row.get("euresId")), 255)
+        if not source_id or source_id in seen_source_ids:
+            continue
+
+        seen_source_ids.add(source_id)
+        source_ids.append(source_id)
+        location_kwargs = _job_location_kwargs_from_row(row)
+        nuts_kwargs_by_source_id[source_id] = {
+            field: location_kwargs[field] for field in NUTS_UPDATE_FIELDS
+        }
+
+    if not source_ids:
+        return 0, 0
+
+    existing_jobs = _load_existing_eures_jobs(source_ids)
+    if not existing_jobs:
+        return 0, 0
+
+    jobs_to_update: List[Job] = []
+    jobs_with_nuts = 0
+
+    for source_id in source_ids:
+        job = existing_jobs.get(source_id)
+        if job is None:
+            continue
+
+        nuts_kwargs = nuts_kwargs_by_source_id[source_id]
+        if not any(nuts_kwargs.values()):
+            continue
+
+        jobs_with_nuts += 1
+        has_changes = False
+        for field in NUTS_UPDATE_FIELDS:
+            if getattr(job, field) != nuts_kwargs[field]:
+                setattr(job, field, nuts_kwargs[field])
+                has_changes = True
+        if has_changes:
+            jobs_to_update.append(job)
+
+    if jobs_to_update:
+        Job.objects.bulk_update(jobs_to_update, NUTS_UPDATE_FIELDS)
+
+    return len(jobs_to_update), jobs_with_nuts
+
+
+def backfill_eures_job_nuts(
+    *,
+    file_path: str | Path,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    limit: Optional[int] = None,
+    checkpoint_file: str | Path | None = None,
+    resume: bool = False,
+    replace_existing: bool = False,
+) -> Dict[str, int]:
+    try:
+        import pyarrow.parquet as pq
+    except ImportError as exc:
+        raise RuntimeError(
+            "pyarrow is required to backfill EURES NUTS from parquet files."
+        ) from exc
+
+    if replace_existing and limit is not None:
+        raise ValueError("replace_existing cannot be combined with limit.")
+
+    file_path = Path(file_path)
+    checkpoint_path = Path(checkpoint_file) if checkpoint_file is not None else None
+
+    if resume and checkpoint_path is None:
+        raise ValueError("Resume requires a checkpoint file.")
+
+    row_group_index = 0
+    row_offset_in_group = 0
+    seen = 0
+    updated_jobs = 0
+    jobs_with_nuts = 0
+    cleared_jobs = 0
+    checkpoint_replace_existing = False
+    checkpoint_completed = False
+
+    if resume and checkpoint_path is not None:
+        (
+            row_group_index,
+            row_offset_in_group,
+            seen,
+            updated_jobs,
+            jobs_with_nuts,
+            cleared_jobs,
+            checkpoint_replace_existing,
+            checkpoint_completed,
+        ) = _load_nuts_backfill_checkpoint(checkpoint_path, file_path)
+        if checkpoint_replace_existing != replace_existing:
+            raise ValueError(
+                "Checkpoint replace_existing value does not match the requested run."
+            )
+
+    if checkpoint_completed:
+        logger.info(
+            "EURES NUTS backfill already completed according to %s; nothing to do.",
+            checkpoint_path,
+        )
+        return {
+            "seen": seen,
+            "updated_jobs": updated_jobs,
+            "jobs_with_nuts": jobs_with_nuts,
+            "cleared_jobs": cleared_jobs,
+        }
+
+    if replace_existing and not resume:
+        cleared_jobs = Job.objects.filter(source__in=EURES_SOURCES).update(
+            nuts1=None, nuts2=None, nuts3=None
+        )
+        if checkpoint_path is not None:
+            _write_nuts_backfill_checkpoint(
+                checkpoint_path,
+                file_path=file_path,
+                row_group_index=0,
+                row_offset_in_group=0,
+                seen=0,
+                updated_jobs=0,
+                jobs_with_nuts=0,
+                cleared_jobs=cleared_jobs,
+                replace_existing=True,
+                completed=False,
+            )
+
+    if resume and (row_group_index or row_offset_in_group):
+        logger.info(
+            "Resuming EURES NUTS backfill from checkpoint %s at row_group=%s row_offset_in_group=%s seen=%s updated_jobs=%s jobs_with_nuts=%s cleared_jobs=%s",
+            checkpoint_path,
+            row_group_index,
+            row_offset_in_group,
+            seen,
+            updated_jobs,
+            jobs_with_nuts,
+            cleared_jobs,
+        )
+    else:
+        logger.info("Starting EURES NUTS backfill from %s", file_path)
+
+    parquet_file = pq.ParquetFile(file_path)
+    total_row_groups = parquet_file.metadata.num_row_groups
+    current_row_group_index = row_group_index
+    current_row_offset = row_offset_in_group
+    stopped_early = False
+
+    for current_row_group_index in range(row_group_index, total_row_groups):
+        rows_seen_in_group = 0
+        for record_batch in parquet_file.iter_batches(
+            batch_size=batch_size,
+            row_groups=[current_row_group_index],
+            columns=NUTS_BACKFILL_COLUMNS,
+        ):
+            batch_rows = record_batch.to_pylist()
+            batch_size_raw = len(batch_rows)
+            batch_start_offset = rows_seen_in_group
+            rows_seen_in_group += batch_size_raw
+
+            if (
+                current_row_group_index == row_group_index
+                and rows_seen_in_group <= row_offset_in_group
+            ):
+                continue
+
+            if (
+                current_row_group_index == row_group_index
+                and row_offset_in_group > batch_start_offset
+            ):
+                batch_rows = batch_rows[row_offset_in_group - batch_start_offset :]
+
+            if limit is not None:
+                remaining = limit - seen
+                if remaining <= 0:
+                    break
+                batch_rows = batch_rows[:remaining]
+
+            if not batch_rows:
+                continue
+
+            updated_batch, jobs_with_nuts_batch = _backfill_nuts_batch(batch_rows)
+
+            seen += len(batch_rows)
+            updated_jobs += updated_batch
+            jobs_with_nuts += jobs_with_nuts_batch
+            current_row_offset = rows_seen_in_group
+
+            logger.info(
+                "EURES NUTS backfill progress: row_group=%s/%s seen=%s updated_jobs=%s jobs_with_nuts=%s cleared_jobs=%s",
+                current_row_group_index + 1,
+                total_row_groups,
+                seen,
+                updated_jobs,
+                jobs_with_nuts,
+                cleared_jobs,
+            )
+
+            if checkpoint_path is not None:
+                _write_nuts_backfill_checkpoint(
+                    checkpoint_path,
+                    file_path=file_path,
+                    row_group_index=current_row_group_index,
+                    row_offset_in_group=current_row_offset,
+                    seen=seen,
+                    updated_jobs=updated_jobs,
+                    jobs_with_nuts=jobs_with_nuts,
+                    cleared_jobs=cleared_jobs,
+                    replace_existing=replace_existing,
+                    completed=False,
+                )
+
+            if limit is not None and seen >= limit:
+                stopped_early = True
+                break
+
+        if limit is not None and seen >= limit:
+            break
+
+        current_row_offset = 0
+
+    completed = limit is None and not stopped_early
+    checkpoint_row_group_index = current_row_group_index
+    checkpoint_row_offset = current_row_offset
+    if completed:
+        checkpoint_row_group_index = total_row_groups
+        checkpoint_row_offset = 0
+
+    if checkpoint_path is not None:
+        _write_nuts_backfill_checkpoint(
+            checkpoint_path,
+            file_path=file_path,
+            row_group_index=checkpoint_row_group_index,
+            row_offset_in_group=checkpoint_row_offset,
+            seen=seen,
+            updated_jobs=updated_jobs,
+            jobs_with_nuts=jobs_with_nuts,
+            cleared_jobs=cleared_jobs,
+            replace_existing=replace_existing,
+            completed=completed,
+        )
+
+    logger.info(
+        "Finished EURES NUTS backfill. seen=%s updated_jobs=%s jobs_with_nuts=%s cleared_jobs=%s completed=%s",
+        seen,
+        updated_jobs,
+        jobs_with_nuts,
+        cleared_jobs,
+        completed,
+    )
+
+    return {
+        "seen": seen,
+        "updated_jobs": updated_jobs,
+        "jobs_with_nuts": jobs_with_nuts,
+        "cleared_jobs": cleared_jobs,
     }
 
 
