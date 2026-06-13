@@ -1,7 +1,7 @@
-from unittest import TestCase
-from django.test import Client
+from django.test import Client, TestCase
 
-from api.models import Profile
+from api.models import Job, JobSector, NaceSector, Profile, ProfileSector
+from api.schemas import JobFilter, LogicEnum, ProfileFilter
 from api.tasks.eures import _extract_address, _format_location, _location_code_from_address
 from api.tasks.nace_sectors import (
     _occupation_uris_for_profile,
@@ -183,3 +183,81 @@ class NaceSectorMappingTest(TestCase):
         )
 
         self.assertEqual(occupation_uris, ["occupation-uri-1", "occupation-uri-2"])
+
+
+class SectorFilterLogicTest(TestCase):
+    def setUp(self):
+        self.sector_a = NaceSector.objects.create(
+            id="test-sector-a", code="A", label="Sector A", level=1
+        )
+        self.sector_b = NaceSector.objects.create(
+            id="test-sector-b", code="B", label="Sector B", level=1
+        )
+        self.sector_c = NaceSector.objects.create(
+            id="test-sector-c", code="C", label="Sector C", level=1
+        )
+
+        self.job_a = Job.objects.create(
+            title="Job A", source="sector-filter-test", source_id="job-a"
+        )
+        self.job_ab = Job.objects.create(
+            title="Job AB", source="sector-filter-test", source_id="job-ab"
+        )
+        self.job_c = Job.objects.create(
+            title="Job C", source="sector-filter-test", source_id="job-c"
+        )
+        JobSector.objects.create(job=self.job_a, sector=self.sector_a)
+        JobSector.objects.create(job=self.job_ab, sector=self.sector_a)
+        JobSector.objects.create(job=self.job_ab, sector=self.sector_b)
+        JobSector.objects.create(job=self.job_c, sector=self.sector_c)
+
+        self.profile_a = Profile.objects.create(
+            full_name="Profile A", source="sector-filter-test", source_id="profile-a"
+        )
+        self.profile_ab = Profile.objects.create(
+            full_name="Profile AB", source="sector-filter-test", source_id="profile-ab"
+        )
+        self.profile_c = Profile.objects.create(
+            full_name="Profile C", source="sector-filter-test", source_id="profile-c"
+        )
+        ProfileSector.objects.create(profile=self.profile_a, sector=self.sector_a)
+        ProfileSector.objects.create(profile=self.profile_ab, sector=self.sector_a)
+        ProfileSector.objects.create(profile=self.profile_ab, sector=self.sector_b)
+        ProfileSector.objects.create(profile=self.profile_c, sector=self.sector_c)
+
+    def test_job_sector_filter_defaults_to_or(self):
+        filters = JobFilter(sectors=["Sector A", "Sector B"])
+
+        source_ids = set(
+            filters.filter(Job.objects.all())
+            .distinct()
+            .values_list("source_id", flat=True)
+        )
+
+        self.assertEqual(source_ids, {"job-a", "job-ab"})
+
+    def test_job_sector_filter_and_requires_all_sectors(self):
+        filters = JobFilter(
+            sectors=["Sector A", "Sector B"], sectors_logic=LogicEnum.and_
+        )
+
+        source_ids = list(
+            filters.filter(Job.objects.all())
+            .distinct()
+            .values_list("source_id", flat=True)
+        )
+
+        self.assertEqual(source_ids, ["job-ab"])
+
+    def test_profile_sector_filter_and_requires_all_sectors(self):
+        filters = ProfileFilter(
+            sectors=["Sector A", "Sector B"], sectors_logic=LogicEnum.and_
+        )
+
+        source_ids = list(
+            filters.filter(Profile.objects.all())
+            .distinct()
+            .values_list("source_id", flat=True)
+        )
+
+        self.assertEqual(source_ids, ["profile-ab"])

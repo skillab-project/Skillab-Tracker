@@ -725,9 +725,13 @@ class JobFilter(FilterKeywords):
 
     sectors: List[str] = Field(
         None,
-        q="sectors__sector__label__in",
         description="Only jobs that have these sector labels will be returned",
         example=["Manufacturing"],
+    )
+
+    sectors_logic: LogicEnum = Field(
+        LogicEnum.or_,
+        description="The logic to use when filtering by sectors",
     )
 
     min_upload_date: date = Field(
@@ -769,6 +773,14 @@ class JobFilter(FilterKeywords):
     def filter_occupation_ids(self, values: List[str]) -> Q:
         return logic_list_foreign_key(
             "occupations__occupation_id", values, self.occupation_ids_logic
+        )
+
+    def filter_sectors_logic(self, _: LogicEnum) -> Q:
+        return Q()
+
+    def filter_sectors(self, values: List[str]) -> Q:
+        return logic_list_foreign_key(
+            "sectors__sector__label", values, self.sectors_logic
         )
 
 
@@ -832,6 +844,17 @@ class ProfileFilter(FilterKeywords):
         description="The logic to use when filtering by occupation URIs",
     )
 
+    sectors: List[str] = Field(
+        None,
+        description="Only profiles that have these sector labels will be returned",
+        example=["Manufacturing"],
+    )
+
+    sectors_logic: LogicEnum = Field(
+        LogicEnum.or_,
+        description="The logic to use when filtering by sectors",
+    )
+
     sources: List[str] = Field(
         None,
         q="source__in",
@@ -851,6 +874,14 @@ class ProfileFilter(FilterKeywords):
     def filter_occupation_uris(self, values: List[str]) -> Q:
         return logic_json_list_contains(
             "occupation_uris", values, self.occupation_uris_logic
+        )
+
+    def filter_sectors_logic(self, _: LogicEnum) -> Q:
+        return Q()
+
+    def filter_sectors(self, values: List[str]) -> Q:
+        return logic_list_foreign_key(
+            "sectors__sector__label", values, self.sectors_logic
         )
 
 
