@@ -2,12 +2,14 @@
 This is a reverse engineered API for europass courses.
 """
 
-from typing import List
+from typing import Any, Dict, List
 from datetime import datetime
 import logging
 import time
 
 import requests as req
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from api.management.commands.initdb import BATCH_SIZE
 from api.tasks._helpers import get_skills_from_iterable
@@ -16,6 +18,128 @@ from api.models import Course, CourseSkill
 
 SOURCE = "europass"
 logger = logging.getLogger(__name__)
+
+
+def _as_list(value: Any) -> List[Any]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    return [value]
+
+
+def _as_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = value.strip()
+        return value or None
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, dict):
+        for key in (
+            "prefLabel",
+            "label",
+            "noteLiteral",
+            "contentUrl",
+            "value",
+            "legalName",
+            "en",
+        ):
+            text = _as_text(value.get(key))
+            if text:
+                return text
+    return None
+
+
+def _first_text(items: Any, key: str) -> str | None:
+    for item in _as_list(items):
+        if not isinstance(item, dict):
+            continue
+        text = _as_text(item.get(key))
+        if text:
+            return text
+    return None
+
+
+def _note_literals(notes: Any) -> List[str]:
+    values: List[str] = []
+    for note in _as_list(notes):
+        if not isinstance(note, dict):
+            continue
+        text = _as_text(note.get("noteLiteral"))
+        if text:
+            values.append(text)
+    return values
+
+
+def _join_texts(values: List[str]) -> str:
+    return "\n".join(value for value in values if value).strip()
+
+
+def _parse_datetime(value: str | None):
+    if not value:
+        return None
+
+    parsed = parse_datetime(value)
+    if parsed is None:
+        return None
+
+    if timezone.is_naive(parsed):
+        return timezone.make_aware(parsed, timezone.get_current_timezone())
+    return parsed
+
+
+def _get_learning_outcomes(specification: Dict[str, Any]) -> str:
+    values = _note_literals(specification.get("learningOutcomeSummary"))
+
+    for outcome in _as_list(specification.get("learningOutcome")):
+        if isinstance(outcome, dict):
+            values.extend(_note_literals(outcome.get("additionalNote")))
+
+    return _join_texts(values)
+
+
+def _get_languages(specification: Dict[str, Any]) -> List[str] | None:
+    values = [
+        label
+        for label in (
+            _as_text(language)
+            for language in _as_list(specification.get("language"))
+        )
+        if label
+    ]
+    return values or None
+
+
+def _get_credits(specification: Dict[str, Any]) -> List[Dict[str, str]] | None:
+    credits = []
+
+    for credit in _as_list(specification.get("creditPoint")):
+        if not isinstance(credit, dict):
+            continue
+
+        item = {
+            "point": _as_text(credit.get("point")),
+            "framework": _as_text(credit.get("framework")),
+        }
+        item = {key: value for key, value in item.items() if value}
+        if item:
+            credits.append(item)
+
+    return credits or None
+
+
+def _get_nqf_level(specification: Dict[str, Any]) -> str | None:
+    labels = [
+        label
+        for label in (
+            _as_text(level)
+            for level in _as_list(specification.get("NQFLevel"))
+        )
+        if label
+    ]
+    return ", ".join(labels) if labels else None
 
 
 def _get_courses_uris_for_eqf_level(eqf_level: int) -> List[str]:
@@ -65,24 +189,24 @@ def _get_course_from_uri(uri: str) -> Course | None:
     try:
         url = "https://europa.eu/europass/eportfolio/api/qdr/europass/qdr-search/learning-opportunity"
         params = {"uri": uri, "language": "en", "version": "1.8"}
-        res = req.get(url, params=params)
+        res = req.get(url, params=params, timeout=30)
         course = res.json()
 
         title = course.get("title", "")
-        description = (
-            course.get("learningAchievementSpecification", {})
-            .get("learningOutcomeSummary", {})
-            .get("noteLiteral", "")
-            + "\n"
-            + " ".join(
-                note.get("noteLiteral", "").strip()
-                for outcome in course.get("learningAchievementSpecification", {}).get(
-                    "learningOutcome", []
-                )
-                for note in outcome.get("additionalNote", [])
-                if note.get("noteLiteral")
-            )
-        )
+        specification = course.get("learningAchievementSpecification") or {}
+        if not isinstance(specification, dict):
+            specification = {}
+        learning_outcomes = _get_learning_outcomes(specification)
+        description = learning_outcomes
+        temporal = course.get("temporal") or {}
+        if not isinstance(temporal, dict):
+            temporal = {}
+        start_date = temporal.get("startDate") or {}
+        if not isinstance(start_date, dict):
+            start_date = {}
+        entry_requirement = specification.get("entryRequirement") or {}
+        if not isinstance(entry_requirement, dict):
+            entry_requirement = {}
 
         if not title or not description:
             return None
@@ -90,6 +214,15 @@ def _get_course_from_uri(uri: str) -> Course | None:
         return Course(
             title=title,
             description=description,
+            learning_outcomes=learning_outcomes,
+            entry_requirements=_as_text(entry_requirement.get("noteLiteral")),
+            provider_name=_first_text(course.get("providedBy"), "legalName"),
+            languages=_get_languages(specification),
+            start_date=_parse_datetime(start_date.get("value")),
+            eqf_level=_as_text(specification.get("EQFLevel")),
+            nqf_level=_get_nqf_level(specification),
+            credits=_get_credits(specification),
+            homepage=_first_text(course.get("homepage"), "contentUrl"),
             last_updated=datetime.strptime(
                 course["modified"]["value"], "%Y-%m-%dT%H:%M:%SZ"
             ),
@@ -144,6 +277,15 @@ def insert_courses():
                 update_fields=[
                     "title",
                     "description",
+                    "learning_outcomes",
+                    "entry_requirements",
+                    "provider_name",
+                    "languages",
+                    "start_date",
+                    "eqf_level",
+                    "nqf_level",
+                    "credits",
+                    "homepage",
                     "last_updated",
                     "rating",
                     "price",
