@@ -17,6 +17,7 @@ from api.models import Course, CourseSkill
 
 
 SOURCE = "europass"
+EUROPASS_COURSES_PER_EQF_LEVEL = 100
 logger = logging.getLogger(__name__)
 
 
@@ -161,7 +162,7 @@ def _get_courses_uris_for_eqf_level(eqf_level: int) -> List[str]:
     )
 
     params = {
-        "size": 10000,
+        "size": EUROPASS_COURSES_PER_EQF_LEVEL,
         "from": 0,
         "sortType": "publication date",
         "language": "en",
@@ -170,7 +171,7 @@ def _get_courses_uris_for_eqf_level(eqf_level: int) -> List[str]:
         "version": "1.8",
     }
 
-    res = req.get(base_url, params=params)
+    res = req.get(base_url, params=params, timeout=30)
     courses = res.json().get("courses", [])
     return [course["uri"] for course in courses if course.get("uri")]
 
@@ -247,20 +248,6 @@ def insert_courses():
 
         for i, batch in enumerate(range(0, len(course_uris), BATCH_SIZE)):
             batch_uris = course_uris[batch : batch + BATCH_SIZE]
-
-            # If all courses in the batch already exist, skip to the next eqf level
-            # Batches are sorted by publication date, so if the first batch is already in the database,
-            # all subsequent batches will also be in the database.
-            if (
-                len(batch_uris)
-                == Course._base_manager.filter(
-                    source=SOURCE, source_id__in=batch_uris
-                ).count()
-            ):
-                logger.info(
-                    f"All courses for EQF level {eqf_level} in batch {i + 1} already exist, skipping the rest of the level."
-                )
-                break
 
             courses = [
                 course
