@@ -429,6 +429,53 @@ class Course(models.Model):
     description = models.TextField(
         null=True, blank=True, help_text="Description of the course"
     )
+    learning_outcomes = models.TextField(
+        null=True,
+        blank=True,
+        help_text="Learning outcomes of the course, when provided by the source",
+    )
+    entry_requirements = models.TextField(
+        null=True,
+        blank=True,
+        help_text="Admission or entry requirements of the course",
+    )
+    provider_name = models.CharField(
+        max_length=2048,
+        null=True,
+        blank=True,
+        help_text="Name of the course provider or organisation",
+    )
+    languages = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Teaching languages of the course",
+    )
+    start_date = models.DateTimeField(
+        null=True, blank=True, help_text="Start date of the course"
+    )
+    eqf_level = models.CharField(
+        max_length=64,
+        null=True,
+        blank=True,
+        help_text="European Qualifications Framework level",
+    )
+    nqf_level = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        help_text="National Qualifications Framework level",
+    )
+    credits = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Course credits and credit system information",
+    )
+    homepage = models.URLField(
+        max_length=2048,
+        null=True,
+        blank=True,
+        help_text="Homepage URL of the course",
+    )
     last_updated = models.DateField(
         null=True, blank=True, help_text="Creation date of the course"
     )
