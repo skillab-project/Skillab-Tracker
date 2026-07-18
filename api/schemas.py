@@ -51,6 +51,70 @@ def logic_json_list_contains(field: str, values: List[str] | None, logic: LogicE
     return q
 
 
+PROFILE_COUNTRY_CODE_TO_NAMES = {
+    "AT": ["Austria"],
+    "BE": ["Belgium"],
+    "BG": ["Bulgaria"],
+    "CH": ["Switzerland"],
+    "CY": ["Cyprus"],
+    "CZ": ["Czech Republic", "Czechia"],
+    "DE": ["Germany"],
+    "DK": ["Denmark"],
+    "EE": ["Estonia"],
+    "EL": ["Greece"],
+    "ES": ["Spain"],
+    "FI": ["Finland"],
+    "FR": ["France"],
+    "GB": ["United Kingdom"],
+    "GR": ["Greece"],
+    "HR": ["Croatia"],
+    "HU": ["Hungary"],
+    "IE": ["Ireland"],
+    "IS": ["Iceland"],
+    "IT": ["Italy"],
+    "LI": ["Liechtenstein"],
+    "LT": ["Lithuania"],
+    "LU": ["Luxembourg"],
+    "LV": ["Latvia"],
+    "MT": ["Malta"],
+    "NL": ["Netherlands"],
+    "NO": ["Norway"],
+    "PL": ["Poland"],
+    "PT": ["Portugal"],
+    "RO": ["Romania"],
+    "RS": ["Serbia"],
+    "SE": ["Sweden"],
+    "SI": ["Slovenia"],
+    "SK": ["Slovakia"],
+    "TR": ["Turkey"],
+    "UA": ["Ukraine"],
+    "UK": ["United Kingdom"],
+    "US": ["United States"],
+}
+
+
+def profile_country_q(
+    countries: List[str] | None, country_codes: List[str] | None
+) -> Q:
+    q = Q()
+
+    for country in countries or []:
+        country = country.strip()
+        if country:
+            q |= Q(country__iexact=country)
+
+    for country_code in country_codes or []:
+        country_code = country_code.strip().upper()
+        if not country_code:
+            continue
+
+        q |= Q(country__iexact=country_code)
+        for country in PROFILE_COUNTRY_CODE_TO_NAMES.get(country_code, []):
+            q |= Q(country__iexact=country)
+
+    return q
+
+
 class FilterKeywords(FilterSchema):
     keywords: List[str] = Field(
         None,
@@ -862,6 +926,18 @@ class ProfileFilter(FilterKeywords):
         example=["stack-math"],
     )
 
+    countries: List[str] = Field(
+        None,
+        description="Only profiles from these countries will be returned",
+        example=["Germany"],
+    )
+
+    country_codes: List[str] = Field(
+        None,
+        description="Only profiles from these country codes will be returned",
+        example=["DE"],
+    )
+
     def filter_skill_ids_logic(self, _: LogicEnum) -> Q:
         return Q()
 
@@ -883,6 +959,12 @@ class ProfileFilter(FilterKeywords):
         return logic_list_foreign_key(
             "sectors__sector__label", values, self.sectors_logic
         )
+
+    def filter_countries(self, _: List[str]) -> Q:
+        return profile_country_q(self.countries, self.country_codes)
+
+    def filter_country_codes(self, _: List[str]) -> Q:
+        return profile_country_q(self.countries, self.country_codes)
 
 
 # ---------------------- Law Policies ----------------------
