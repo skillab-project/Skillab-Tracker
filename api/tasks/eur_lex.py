@@ -1,5 +1,5 @@
 from typing import Tuple, List, Dict, Union
-from datetime import date
+from datetime import date, datetime, timedelta
 import logging
 import time
 
@@ -14,6 +14,7 @@ from api.tasks._helpers import DatabaseDict, get_skills_from_iterable, url_to_te
 
 SOURCE = "eur_lex"
 ARBITRARY_OLD = "01/01/1500"
+DEFAULT_INCREMENTAL_LOOKBACK_DAYS = 90
 
 with open("api/tasks/data/eur_lex_envelope.xml", "r") as f:
     QUERY_EUR_LEX_BODY = f.read()
@@ -21,11 +22,27 @@ with open("api/tasks/data/eur_lex_envelope.xml", "r") as f:
 logger = logging.getLogger(__name__)
 
 
+def _parse_eur_lex_date(value: str) -> Union[date, None]:
+    try:
+        return datetime.strptime(str(value), "%d/%m/%Y").date()
+    except (TypeError, ValueError):
+        return None
+
+
+def _get_query_from_date(last_time_called: str, lookback_days: int) -> str:
+    last_date = _parse_eur_lex_date(last_time_called)
+    if last_date is None or str(last_time_called) == ARBITRARY_OLD:
+        return ARBITRARY_OLD
+
+    return (last_date - timedelta(days=max(0, lookback_days))).strftime("%d/%m/%Y")
+
+
 def query_eur_lex(
     keyword: str = "skill",
     page: int = 1,
     language: str = "en",
     from_date: str = ARBITRARY_OLD,
+    existing_ids: Union[set, None] = None,
 ) -> Tuple[bool, List[Dict]]:
     """
     Query the EUR-LEX API for a specific keyword and return the results.
@@ -81,10 +98,15 @@ def query_eur_lex(
     results = []
 
     for result in soup.find_all("result"):
+        source_id = result.find("reference").text.replace("eng_cellar:", "").replace(
+            "_en", ""
+        )
+        if existing_ids is not None and source_id in existing_ids:
+            continue
+
         urls = result.find_all("document_link", {"type": ["pdf", "html"]})
         url = urls[0].text if urls else None
         summary = url_to_text(url)
-
         results.append(
             {
                 "title": result.find("EXPRESSION_TITLE").text,
@@ -113,9 +135,7 @@ def query_eur_lex(
                     )
                 ),
                 "source": SOURCE,
-                "source_id": result.find("reference")
-                .text.replace("eng_cellar:", "")
-                .replace("_en", ""),
+                "source_id": source_id,
             }
         )
 
@@ -141,29 +161,42 @@ def get_eur_lex_data():
 
     database_dict = DatabaseDict()
     last_time_called = database_dict.get("EUR_LEX_LAST_TIME", ARBITRARY_OLD)
+    lookback_days = int(
+        database_dict.get(
+            "EUR_LEX_LOOKBACK_DAYS", DEFAULT_INCREMENTAL_LOOKBACK_DAYS
+        )
+    )
+    query_from_date = _get_query_from_date(last_time_called, lookback_days)
 
     BATCH_SIZE = database_dict.get("EUR_LEX_BATCH_SIZE", GENERAL_BATCH_SIZE)
     has_next = True
     page = 1
     batch = []
-    existing_ids = list(
+    existing_ids = set(
         LawPolicy.objects.filter(source=SOURCE).values_list("source_id", flat=True)
+    )
+    logger.info(
+        "Querying EUR-LEX from %s (checkpoint=%s, lookback_days=%s).",
+        query_from_date,
+        last_time_called,
+        lookback_days,
     )
 
     while has_next:
         try:
-            has_next, results = query_eur_lex(page=page, from_date=last_time_called)
-            batch.extend(
-                [
-                    LawPolicy(**law)
-                    for law in results
-                    if law["source_id"] not in existing_ids
-                ]
+            has_next, results = query_eur_lex(
+                page=page, from_date=query_from_date, existing_ids=existing_ids
             )
+            for law in results:
+                if law["source_id"] in existing_ids:
+                    continue
+
+                batch.append(LawPolicy(**law))
+                existing_ids.add(law["source_id"])
 
             page += 1
 
-            if not has_next or len(batch) >= BATCH_SIZE:
+            if batch and (not has_next or len(batch) >= BATCH_SIZE):
                 skills = get_skills_from_iterable(batch, ["title", "summary"])
 
                 inserted_policy_ids = [
@@ -181,7 +214,6 @@ def get_eur_lex_data():
                     f"Inserted batch {page} of new publications containing {len(batch)} results."
                 )
 
-                existing_ids.extend([law.source_id for law in batch])
                 batch = []
 
         except Exception as e:
