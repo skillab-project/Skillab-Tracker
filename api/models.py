@@ -946,6 +946,11 @@ class LawPolicy(models.Model):
     page_count = models.IntegerField(
         null=True, blank=True, help_text="Number of pages in the law/policy"
     )
+    eurovoc_descriptors = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="EuroVoc descriptors from EUR-Lex metadata.",
+    )
     type = models.CharField(
         null=True,
         blank=True,

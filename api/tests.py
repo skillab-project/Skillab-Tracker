@@ -1,7 +1,17 @@
+from unittest.mock import patch
+
+from django.contrib.auth.models import User
 from django.test import Client, TestCase
 
-from api.models import Job, JobSector, NaceSector, Profile, ProfileSector
+from api.models import Job, JobSector, LawPolicy, NaceSector, Profile, ProfileSector
 from api.schemas import JobFilter, LogicEnum, ProfileFilter
+from skillab.auth import GlobalAuth
+from api.tasks.eur_lex import (
+    EUROVOC_EXPERT_QUERY_TEMPLATE,
+    backfill_eur_lex_eurovoc_descriptors,
+    _build_expert_query,
+    _extract_eurovoc_descriptors,
+)
 from api.tasks.eures import _extract_address, _format_location, _location_code_from_address
 from api.tasks.nace_sectors import (
     _occupation_uris_for_profile,
@@ -183,6 +193,166 @@ class NaceSectorMappingTest(TestCase):
         )
 
         self.assertEqual(occupation_uris, ["occupation-uri-1", "occupation-uri-2"])
+
+
+class EurLexEuroVocTest(TestCase):
+    def test_extract_eurovoc_descriptors_returns_structured_unique_values(self):
+        import bs4 as bs
+
+        soup = bs.BeautifulSoup(
+            """
+            <result>
+                <NOTICE>
+                    <WORK>
+                        <WORK_IS_ABOUT_CONCEPT_EUROVOC>
+                            <WORK_IS_ABOUT_CONCEPT_EUROVOC_CONCEPT>
+                                <IDENTIFIER>3060</IDENTIFIER>
+                                <PREFLABEL>consortium</PREFLABEL>
+                                <URI>
+                                    <TYPE>EUROVOC</TYPE>
+                                    <VALUE>http://eurovoc.europa.eu/3060</VALUE>
+                                </URI>
+                            </WORK_IS_ABOUT_CONCEPT_EUROVOC_CONCEPT>
+                            <WORK_IS_ABOUT_CONCEPT_EUROVOC_CONCEPT>
+                                <IDENTIFIER>3060</IDENTIFIER>
+                                <PREFLABEL>consortium</PREFLABEL>
+                                <URI>
+                                    <TYPE>EUROVOC</TYPE>
+                                    <VALUE>http://eurovoc.europa.eu/3060</VALUE>
+                                </URI>
+                            </WORK_IS_ABOUT_CONCEPT_EUROVOC_CONCEPT>
+                            <WORK_IS_ABOUT_CONCEPT_EUROVOC_CONCEPT>
+                                <IDENTIFIER>668</IDENTIFIER>
+                                <PREFLABEL>education</PREFLABEL>
+                                <URI>
+                                    <TYPE>EUROVOC</TYPE>
+                                    <VALUE>http://eurovoc.europa.eu/668</VALUE>
+                                </URI>
+                            </WORK_IS_ABOUT_CONCEPT_EUROVOC_CONCEPT>
+                        </WORK_IS_ABOUT_CONCEPT_EUROVOC>
+                    </WORK>
+                </NOTICE>
+            </result>
+            """,
+            "html.parser",
+        )
+
+        descriptors = _extract_eurovoc_descriptors(soup.find("result"))
+
+        self.assertEqual(
+            descriptors,
+            [
+                {
+                    "identifier": "3060",
+                    "label": "consortium",
+                    "uri": "http://eurovoc.europa.eu/3060",
+                },
+                {
+                    "identifier": "668",
+                    "label": "education",
+                    "uri": "http://eurovoc.europa.eu/668",
+                },
+            ],
+        )
+
+    def test_eurovoc_query_uses_select_dc(self):
+        query = _build_expert_query(
+            keyword="skill",
+            from_date="21/07/2026",
+            expert_query_template=EUROVOC_EXPERT_QUERY_TEMPLATE,
+        )
+
+        self.assertEqual(
+            query,
+            "SELECT DC WHERE DTS_SUBDOM = ALL_ALL AND DD >= 21/07/2026 "
+            "AND (TI ~ skill OR TE ~ skill)",
+        )
+
+    def test_law_policy_endpoint_returns_eurovoc_descriptors(self):
+        user = User.objects.create_user(username="eurovoc-test-user")
+        LawPolicy.objects.create(
+            title="Policy",
+            source="eur_lex",
+            source_id="policy-1",
+            eurovoc_descriptors=[
+                {
+                    "identifier": "3060",
+                    "label": "consortium",
+                    "uri": "http://eurovoc.europa.eu/3060",
+                }
+            ],
+        )
+
+        response = Client().post(
+            "/api/law-policies",
+            data={"sources": ["eur_lex"]},
+            HTTP_AUTHORIZATION=f"Bearer {GlobalAuth.generate_token(user)}",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        policies = response.json()["items"]
+        self.assertEqual(
+            policies[0]["eurovoc_descriptors"],
+            [
+                {
+                    "identifier": "3060",
+                    "label": "consortium",
+                    "uri": "http://eurovoc.europa.eu/3060",
+                }
+            ],
+        )
+
+    def test_backfill_updates_existing_eur_lex_policies_only(self):
+        policy = LawPolicy.objects.create(
+            title="Policy",
+            source="eur_lex",
+            source_id="policy-1",
+        )
+        other_source_policy = LawPolicy.objects.create(
+            title="Other policy",
+            source="other",
+            source_id="policy-2",
+        )
+
+        with patch(
+            "api.tasks.eur_lex.query_eur_lex_eurovoc_descriptors",
+            side_effect=[
+                {
+                    "policy-1": [
+                        {
+                            "identifier": "668",
+                            "label": "education",
+                            "uri": "http://eurovoc.europa.eu/668",
+                        }
+                    ],
+                    "policy-2": [
+                        {
+                            "identifier": "3060",
+                            "label": "consortium",
+                            "uri": "http://eurovoc.europa.eu/3060",
+                        }
+                    ],
+                }
+            ],
+        ):
+            result = backfill_eur_lex_eurovoc_descriptors(limit_pages=1)
+
+        policy.refresh_from_db()
+        other_source_policy.refresh_from_db()
+
+        self.assertFalse(result["completed"])
+        self.assertEqual(result["policies_updated"], 1)
+        self.assertEqual(
+            policy.eurovoc_descriptors,
+            [
+                {
+                    "identifier": "668",
+                    "label": "education",
+                    "uri": "http://eurovoc.europa.eu/668",
+                }
+            ],
+        )
+        self.assertIsNone(other_source_policy.eurovoc_descriptors)
 
 
 class SectorFilterLogicTest(TestCase):
