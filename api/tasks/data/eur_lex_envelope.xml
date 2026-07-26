@@ -14,7 +14,7 @@
     </soap:Header>
     <soap:Body>
         <sear:searchRequest>
-            <sear:expertQuery><![CDATA[DTS_SUBDOM = ALL_ALL AND DD >= {from_date} AND (TI ~ {keyword} OR TE ~ {keyword})]]></sear:expertQuery>
+            <sear:expertQuery><![CDATA[{expert_query}]]></sear:expertQuery>
             <sear:page>{page}</sear:page>
             <sear:pageSize>{page_size}</sear:pageSize>
             <sear:searchLanguage>{lang}</sear:searchLanguage>
