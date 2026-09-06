@@ -2,10 +2,17 @@ from typing import List
 from pathlib import Path
 
 from dotenv import dotenv_values
-from ninja.orm.fields import TYPES
 
 
 CONFIG = dotenv_values(".env")
+
+# Configure before importing Ninja modules; Ninja reads these settings at import time.
+NINJA_PAGINATION_PER_PAGE = int(CONFIG.get("NINJA_PAGINATION_PER_PAGE", 100))
+NINJA_MAX_PER_PAGE_SIZE = int(
+    CONFIG.get("NINJA_MAX_PER_PAGE_SIZE", NINJA_PAGINATION_PER_PAGE)
+)
+
+from ninja.orm.fields import TYPES  # noqa: E402
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -33,6 +40,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
+    "api.middleware.HeavyEndpointProtectionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -168,6 +176,16 @@ LOGGING = {
     },
 }
 
-NINJA_PAGINATION_PER_PAGE = 300
+TRACKER_HEAVY_ENDPOINT_PATHS = tuple(
+    path.strip()
+    for path in CONFIG.get(
+        "TRACKER_HEAVY_ENDPOINT_PATHS",
+        "/api/jobs,/api/profiles,/api/articles",
+    ).split(",")
+    if path.strip()
+)
+TRACKER_HEAVY_ENDPOINT_STATEMENT_TIMEOUT_MS = int(
+    CONFIG.get("TRACKER_HEAVY_ENDPOINT_STATEMENT_TIMEOUT_MS", 90000)
+)
 
 TYPES["SearchVectorField"] = List[int]

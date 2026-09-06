@@ -1,8 +1,11 @@
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
-from django.test import Client, TestCase
+from django.db import DatabaseError
+from django.http import JsonResponse
+from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
 
+from api.middleware import HeavyEndpointProtectionMiddleware
 from api.models import Job, JobSector, LawPolicy, NaceSector, Profile, ProfileSector
 from api.schemas import JobFilter, LogicEnum, ProfileFilter
 from skillab.auth import GlobalAuth
@@ -18,6 +21,58 @@ from api.tasks.nace_sectors import (
     _sector_ids_for_occupation_uris,
 )
 from api.tasks.revelio_occupation_uris import _normalize_occupation_uris
+
+
+class HeavyEndpointProtectionMiddlewareTest(SimpleTestCase):
+    def setUp(self):
+        super().setUp()
+        self.factory = RequestFactory()
+
+    @override_settings(
+        TRACKER_HEAVY_ENDPOINT_PATHS=("/api/jobs", "/api/profiles", "/api/articles"),
+        TRACKER_HEAVY_ENDPOINT_STATEMENT_TIMEOUT_MS=60000,
+    )
+    def test_protected_paths_match_only_configured_endpoints(self):
+        middleware = HeavyEndpointProtectionMiddleware(lambda request: JsonResponse({}))
+
+        self.assertTrue(middleware._is_protected_path("/api/jobs"))
+        self.assertTrue(middleware._is_protected_path("/api/jobs/sources"))
+        self.assertTrue(middleware._is_protected_path("/api/profiles"))
+        self.assertFalse(middleware._is_protected_path("/api/courses"))
+        self.assertFalse(middleware._is_protected_path("/api/jobs-extra"))
+
+    @override_settings(
+        TRACKER_HEAVY_ENDPOINT_PATHS=("/api/jobs",),
+        TRACKER_HEAVY_ENDPOINT_STATEMENT_TIMEOUT_MS=60000,
+    )
+    def test_statement_timeout_returns_504_for_protected_endpoint(self):
+        middleware = HeavyEndpointProtectionMiddleware(
+            lambda request: (_ for _ in ()).throw(
+                DatabaseError("canceling statement due to statement timeout")
+            )
+        )
+
+        with patch.object(middleware, "_set_statement_timeout") as set_timeout:
+            with patch.object(middleware, "_reset_statement_timeout") as reset_timeout:
+                response = middleware(self.factory.post("/api/jobs"))
+
+        self.assertEqual(response.status_code, 504)
+        set_timeout.assert_called_once_with(60000)
+        reset_timeout.assert_called_once_with()
+
+    @override_settings(
+        TRACKER_HEAVY_ENDPOINT_PATHS=("/api/jobs",),
+        TRACKER_HEAVY_ENDPOINT_STATEMENT_TIMEOUT_MS=60000,
+    )
+    def test_database_errors_are_not_hidden_for_unprotected_endpoints(self):
+        middleware = HeavyEndpointProtectionMiddleware(
+            lambda request: (_ for _ in ()).throw(
+                DatabaseError("canceling statement due to statement timeout")
+            )
+        )
+
+        with self.assertRaises(DatabaseError):
+            middleware(self.factory.post("/api/courses"))
 
 
 class JobsTest(TestCase):
