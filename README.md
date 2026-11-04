@@ -77,3 +77,5 @@ cd deployment/storage
 chmod +x restore.sh
 ./restore.sh # restores `deployment/storage/dump.bin` dump
 ```
+
+<!-- Test change after handover, 3 Nov 2026 -->
