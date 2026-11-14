@@ -54,7 +54,9 @@ COUNTRY_CODE = "EL"
 
 REQUEST_TIMEOUT = 30
 REQUEST_DELAY = 0.5  # seconds between requests; ~9.5k ads -> ~1.5 h on a first run
-BATCH_SIZE = 100
+BATCH_SIZE = 50
+BATCH_PAUSE = 3  # seconds between batches, to go easy on the translator and extractor
+SERVICE_RETRY_PAUSE = 30  # seconds to wait before retrying translation / extraction
 MAX_LISTING_PAGES = 1000  # safety cap
 
 HEADERS = {
@@ -425,6 +427,97 @@ def _batched(iterable: Iterable, batch_size: int) -> Iterator[List]:
         yield batch
 
 
+# --------------------------------------------------------------------------- #
+# Defensive wrappers around the shared translation / extraction services       #
+# --------------------------------------------------------------------------- #
+#
+# The first full run (Nov 2026) kept ~85 ads per 100 for the first 16 batches
+# and ~10 per 100 afterwards, with nothing in the log: under sustained load the
+# translator started handing back untranslated Greek and/or the extractor
+# returned empty results, and the shared helpers neither validate nor retry.
+# These wrappers check the results, wait and retry once in smaller chunks, and
+# say in the log what happened.
+
+GREEK_LETTERS = re.compile(r"[\u0370-\u03ff]")
+
+
+def _looks_greek(text: str) -> bool:
+    letters = re.findall(r"[^\W\d_]", text or "")
+    return bool(letters) and len(GREEK_LETTERS.findall(text)) / len(letters) > 0.3
+
+
+def _translate_chunk(texts: List[str]) -> Optional[List[str]]:
+    """Translate; return None if the service errored or left Greek text untranslated."""
+    try:
+        out = translate_texts_fast(texts)
+    except Exception as e:
+        logger.warning("Jobfind: translation error: %s: %s", type(e).__name__, e)
+        return None
+    if len(out) != len(texts):
+        logger.warning("Jobfind: translation returned %s texts for %s inputs.", len(out), len(texts))
+        return None
+    greek_inputs = [i for i, t in enumerate(texts) if _looks_greek(t) and len(t) > 20]
+    still_greek = [i for i in greek_inputs if _looks_greek(out[i] or "")]
+    if greek_inputs and len(still_greek) / len(greek_inputs) > 0.5:
+        logger.warning(
+            "Jobfind: translation returned Greek for %s/%s Greek inputs (service throttled?).",
+            len(still_greek),
+            len(greek_inputs),
+        )
+        return None
+    return [o if o is not None else t for o, t in zip(out, texts)]
+
+
+def translate_checked(texts: List[str]) -> Tuple[List[str], bool]:
+    """Translate all texts; retry once in small chunks after a pause. Returns (texts, ok)."""
+    out = _translate_chunk(texts)
+    if out is not None:
+        return out, True
+
+    logger.info("Jobfind: retrying translation in chunks of 20 after %ss.", SERVICE_RETRY_PAUSE)
+    time.sleep(SERVICE_RETRY_PAUSE)
+    result: List[str] = []
+    ok = True
+    for chunk in _batched(texts, 20):
+        translated = _translate_chunk(chunk)
+        if translated is None:
+            ok = False
+            translated = chunk
+            time.sleep(5)
+        result.extend(translated)
+    if not ok:
+        logger.error("Jobfind: translation still failing; batch kept untranslated (ads will be retried next run).")
+    return result, ok
+
+
+def extract_checked(fn, objects: List, fields: List[str], label: str) -> List[List[str]]:
+    """Call an extractor helper; retry once after a pause if it errors or returns nothing."""
+    def _call():
+        try:
+            result = fn(objects, fields)
+        except Exception as e:
+            logger.warning("Jobfind: %s extraction error: %s: %s", label, type(e).__name__, e)
+            return None
+        if len(result) != len(objects):
+            logger.warning("Jobfind: %s extraction returned %s results for %s objects.", label, len(result), len(objects))
+            return None
+        return result
+
+    result = _call()
+    with_text = sum(1 for o in objects if o is not None and any((getattr(o, f, "") or "").strip() for f in fields))
+    if result is not None and with_text >= 5 and not any(result):
+        logger.warning("Jobfind: %s extraction returned no results for %s texts (service overloaded?).", label, with_text)
+        result = None
+    if result is None:
+        logger.info("Jobfind: retrying %s extraction after %ss.", label, SERVICE_RETRY_PAUSE)
+        time.sleep(SERVICE_RETRY_PAUSE)
+        result = _call()
+    if result is None:
+        logger.error("Jobfind: %s extraction failed twice; batch skipped (ads will be retried next run).", label)
+        return [[] for _ in objects]
+    return result
+
+
 def _persist_batch(jobs: List[Job], organizations: List[Optional[Organization]]) -> int:
     if not jobs:
         return 0
@@ -442,11 +535,7 @@ def _persist_batch(jobs: List[Job], organizations: List[Optional[Organization]])
             ),
         ]
     ]
-    try:
-        texts = translate_texts_fast(raw_texts)
-    except Exception as e:  # translator is optional in production
-        logger.warning("Jobfind: translation failed, using original texts: %s", e)
-        texts = raw_texts
+    texts, translated_ok = translate_checked(raw_texts)
 
     for i, (job_title, job_description, org_name, org_description) in enumerate(_batched(texts, 4)):
         jobs[i].title = job_title
@@ -455,13 +544,19 @@ def _persist_batch(jobs: List[Job], organizations: List[Optional[Organization]])
             organizations[i].name = org_name
             organizations[i].description = org_description
 
-    job_skills = get_skills_from_iterable(jobs, ["title", "description"])
+    job_skills = extract_checked(get_skills_from_iterable, jobs, ["title", "description"], "skill")
+    found = sum(1 for s in job_skills if s)
+    logger.info(
+        "Jobfind: batch translated=%s, skills found for %s/%s ads.", translated_ok, found, len(jobs)
+    )
     jobs, organizations, job_skills = filter_unskilled_jobs(jobs, organizations, job_skills)
     if not jobs:
         return 0
 
-    job_occupations = get_occupations_from_iterable(jobs, ["title", "description"])
-    organization_skills = get_skills_from_iterable(organizations, ["name", "description"])
+    job_occupations = extract_checked(get_occupations_from_iterable, jobs, ["title", "description"], "occupation")
+    organization_skills = extract_checked(
+        get_skills_from_iterable, organizations, ["name", "description"], "organization skill"
+    )
 
     organization_skills_map = {
         org.source_id: organization_skills[i]
@@ -607,6 +702,7 @@ def insert_jobs(limit: Optional[int] = None, skip_existing: bool = True) -> None
             inserted,
             failed,
         )
+        time.sleep(BATCH_PAUSE)
 
     logger.info(
         "Jobfind: finished. %s ads processed, %s inserted/updated, %s failed.",
