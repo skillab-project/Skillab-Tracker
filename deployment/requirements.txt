@@ -22,3 +22,4 @@ django-cors-headers
 pyjwt
 django-pgtrigger
 django-fast-count
+curl-cffi==0.17.0
