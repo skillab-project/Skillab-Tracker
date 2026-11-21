@@ -561,15 +561,18 @@ from pathlib import Path
 from bs4 import BeautifulSoup
 import requests
 import json
+import gzip
+import os
+import uuid
 from urllib.parse import urljoin, urlsplit
 from curl_cffi import requests as kariera_http
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 
 from api.models import Job, Organization, JobOccupation, JobSkill, OrganizationSkill
 from api.tasks._helpers import (
     get_skills_from_iterable,
     get_occupations_from_iterable,
-    translate_texts_fast,
     filter_unskilled_jobs,
 )
 from api.tasks._nuts_mapper import map_nuts_labels
@@ -588,8 +591,6 @@ BASE_URLS = [
 
 REQUEST_HEADERS = {
     "User-Agent": "Mozilla/5.0 (compatible; SkillabTracker/1.0; +https://skillab-tracker.csd.auth.gr)",
-    "Accept": "text/html,application/xhtml+xml",
-    "Accept-Language": "en-US,en;q=0.9,el;q=0.8",
 }
 
 COUNTRY_MAP = {
@@ -845,8 +846,15 @@ class KarieraReadError(RuntimeError):
 
 
 SOURCE = "kariera.gr"
-START_URL = "https://www.kariera.gr/en/jobs?limit=100"
+START_URL = "https://www.kariera.gr/en/jobs"
 REQUEST_TIMEOUT = 30
+MAX_CHALLENGE_ATTEMPTS = 3
+CHALLENGE_BACKOFF = (5, 15)
+MAX_CHALLENGE_DELAY = 30
+MIN_REQUEST_INTERVAL = 1.0
+SNAPSHOT_ROOT = Path("/kariera-backups")
+TRANSLATION_URL = "https://translate.googleapis.com/translate_a/single"
+TRANSLATION_CHUNK_SIZE = 4000
 EMPLOYMENT_TYPES = {
     "FULL_TIME": "Full-time",
     "PART_TIME": "Part-time",
@@ -867,8 +875,77 @@ def _source_url(value, base=START_URL):
     return url
 
 
+class _KarieraSession:
+    """Bound challenge recovery to this source and this import session."""
+
+    def __init__(self):
+        self._client = None
+        self._closed = False
+        self._last_request = None
+        self.request_count = 0
+        self.challenge_count = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+    def _drop_client(self):
+        if self._client is not None:
+            self._client.close()
+            self._client = None
+
+    def close(self):
+        self._drop_client()
+        self._closed = True
+
+    def get(self, url, **kwargs):
+        if self._closed:
+            raise KarieraReadError("Kariera session is closed")
+        for attempt in range(1, MAX_CHALLENGE_ATTEMPTS + 1):
+            if self._last_request is not None:
+                pause = MIN_REQUEST_INTERVAL - (time.monotonic() - self._last_request)
+                if pause > 0:
+                    time.sleep(pause)
+            if self._client is None:
+                self._client = kariera_http.Session()
+            self._last_request = time.monotonic()
+            self.request_count += 1
+            response = self._client.get(url, **kwargs)
+            # Retry only an explicit Cloudflare challenge, not a permission
+            # refusal, rate limit or arbitrary HTTP error.
+            if (
+                response.status_code not in (200, 403, 503)
+                or response.headers.get("cf-mitigated") != "challenge"
+            ):
+                return response
+            self.challenge_count += 1
+            ray = response.headers.get("cf-ray", "unknown")
+            logger.warning(
+                "Kariera: Cloudflare challenge HTTP %s, attempt %s/%s, ray=%s",
+                response.status_code, attempt, MAX_CHALLENGE_ATTEMPTS, ray,
+            )
+            if attempt == MAX_CHALLENGE_ATTEMPTS:
+                return response
+            delay = CHALLENGE_BACKOFF[attempt - 1]
+            retry_after = response.headers.get("Retry-After")
+            if retry_after is not None:
+                # Do not retry sooner than requested. An unsupported date or a
+                # long wait stops this import instead of occupying the worker.
+                try:
+                    delay = max(delay, int(retry_after))
+                except (TypeError, ValueError):
+                    return response
+                if delay > MAX_CHALLENGE_DELAY:
+                    return response
+            self._drop_client()
+            time.sleep(delay)
+        raise AssertionError("Unreachable Kariera retry state")
+
+
 def _new_session():
-    return kariera_http.Session()
+    return _KarieraSession()
 
 
 def _get_page(session, url):
@@ -878,11 +955,16 @@ def _get_page(session, url):
             url, headers=REQUEST_HEADERS, impersonate="chrome",
             timeout=REQUEST_TIMEOUT, allow_redirects=True,
         )
+    except KarieraReadError:
+        raise
     except Exception as exc:
         raise KarieraReadError("Kariera request failed: " + type(exc).__name__) from exc
     _source_url(response.url)
     if response.status_code != 200 or response.headers.get("cf-mitigated") == "challenge":
-        raise KarieraReadError("Kariera returned HTTP " + str(response.status_code))
+        detail = ""
+        if response.headers.get("cf-mitigated") == "challenge":
+            detail = " (Cloudflare challenge; ray=" + response.headers.get("cf-ray", "unknown") + ")"
+        raise KarieraReadError("Kariera returned HTTP " + str(response.status_code) + detail)
     soup = BeautifulSoup(response.content, "html.parser")
     title = soup.title.get_text(" ", strip=True) if soup.title else ""
     if "Cloudflare" in title or title == "Just a moment...":
@@ -1028,6 +1110,66 @@ def _validate_result_rows(rows, expected, label):
         raise KarieraReadError(label + " returned invalid identifiers")
 
 
+def _translation_chunks(text):
+    """Keep every character while bounding each translation request."""
+    while len(text) > TRANSLATION_CHUNK_SIZE:
+        cut = text.rfind(" ", 0, TRANSLATION_CHUNK_SIZE)
+        if cut <= 0:
+            cut = TRANSLATION_CHUNK_SIZE
+        else:
+            cut += 1
+        yield text[:cut]
+        text = text[cut:]
+    if text:
+        yield text
+
+
+def translate_texts_fast(texts):
+    """Kariera-only synchronous translation; never changes the worker's loop."""
+    translated = {}
+    last_request = None
+    with kariera_http.Session() as session:
+        for text in dict.fromkeys(texts):
+            if not text.strip():
+                translated[text] = text
+                continue
+            parts = []
+            for chunk in _translation_chunks(text):
+                if last_request is not None:
+                    pause = MIN_REQUEST_INTERVAL - (time.monotonic() - last_request)
+                    if pause > 0:
+                        time.sleep(pause)
+                last_request = time.monotonic()
+                try:
+                    response = session.get(
+                        TRANSLATION_URL,
+                        params={"client": "gtx", "sl": "auto", "tl": "en", "dt": "t", "q": chunk},
+                        impersonate="chrome", timeout=REQUEST_TIMEOUT,
+                        allow_redirects=False,
+                    )
+                    if response.status_code != 200:
+                        raise KarieraReadError("Kariera translation returned HTTP " + str(response.status_code))
+                    data = response.json()
+                    if not isinstance(data, list) or not data or not isinstance(data[0], list):
+                        raise ValueError("Missing translation segments")
+                    segments = data[0]
+                    if not segments or any(
+                        not isinstance(row, list) or not row or not isinstance(row[0], str)
+                        for row in segments
+                    ):
+                        raise ValueError("Invalid translation segments")
+                    value = "".join(row[0] for row in segments).strip()
+                    if not value or value == chunk.strip() and re.search(r"[\u0370-\u03ff\u1f00-\u1fff]", chunk):
+                        raise ValueError("Missing translated text")
+                except KarieraReadError:
+                    raise
+                except Exception as exc:
+                    raise KarieraReadError("Kariera translation failed: " + type(exc).__name__) from exc
+                parts.append(value)
+            translated[text] = " ".join(parts)
+    return [translated[text] for text in texts]
+
+
 def _prepare_existing_values(jobs, organizations):
     existing_jobs = {obj.source_id: obj for obj in Job.objects.filter(source=SOURCE, source_id__in=[j.source_id for j in jobs])}
     existing_orgs = {obj.source_id: obj for obj in Organization.objects.filter(source=SOURCE, source_id__in=[o.source_id for o in organizations if o])}
@@ -1075,11 +1217,8 @@ def _persist_batch(jobs, organizations, source=SOURCE):
 
     try:
         texts = translate_texts_fast(raw_texts)
-    except Exception as e:
-        logger.warning(
-            "Kariera: translation failed, using original texts. Error: %s", e
-        )
-        texts = raw_texts
+    except Exception as exc:
+        raise KarieraReadError("Kariera batch stopped before writes: translation failed") from exc
 
     if not isinstance(texts, list) or len(texts) != len(raw_texts) or any(not isinstance(v, str) for v in texts):
         raise KarieraReadError("Translation result count mismatch")
@@ -1159,7 +1298,6 @@ def _persist_batch(jobs, organizations, source=SOURCE):
             )
 
         # Insert Jobs and their Skills and Occupations from the page
-        count_before_insert = Job._base_manager.filter(source=source).count()
         created_jobs = Job.objects.bulk_create(
             jobs,
             update_conflicts=True,
@@ -1213,13 +1351,59 @@ def _persist_batch(jobs, organizations, source=SOURCE):
 
 
 
-def _import_kariera_jobs(limit=None, max_pages=None):
+def _snapshot_batch(jobs, organizations, directory):
+    """Save only the existing rows a manually requested batch may update."""
+    directory = Path(directory).resolve()
+    if directory != SNAPSHOT_ROOT.resolve() or not directory.is_dir():
+        raise KarieraReadError("Kariera snapshot directory is not available")
+    if any(job.source != SOURCE for job in jobs) or any(
+        org is not None and org.source != SOURCE for org in organizations
+    ):
+        raise KarieraReadError("Snapshot contains a different source")
+    job_sources = [job.source_id for job in jobs]
+    org_sources = sorted({org.source_id for org in organizations if org is not None})
+
+    def fields(model):
+        return [field.attname for field in model._meta.concrete_fields if field.name != "search_vector"]
+
+    old_jobs = list(Job._base_manager.filter(source=SOURCE, source_id__in=job_sources).values(*fields(Job)))
+    old_orgs = list(Organization._base_manager.filter(source=SOURCE, source_id__in=org_sources).values(*fields(Organization)))
+    job_ids = [row["id"] for row in old_jobs]
+    org_ids = [row["id"] for row in old_orgs]
+    if Job._base_manager.filter(organization_id__in=org_ids).exclude(source=SOURCE).exists():
+        raise KarieraReadError("A selected Kariera organization is referenced by another source")
+    snapshot = {
+        "source": SOURCE, "job_source_ids": job_sources, "organization_source_ids": org_sources,
+        "jobs": old_jobs, "organizations": old_orgs,
+        "job_skills": list(JobSkill.objects.filter(job_id__in=job_ids).values()),
+        "job_occupations": list(JobOccupation.objects.filter(job_id__in=job_ids).values()),
+        "organization_skills": list(OrganizationSkill.objects.filter(organization_id__in=org_ids).values()),
+    }
+    path = directory / ("kariera-" + uuid.uuid4().hex + ".json.gz")
+    try:
+        with gzip.open(path, "xt", encoding="utf-8") as handle:
+            json.dump(snapshot, handle, cls=DjangoJSONEncoder, ensure_ascii=False)
+        os.chmod(path, 0o600)
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            owner = directory.stat()
+            os.chown(path, owner.st_uid, owner.st_gid)
+        with path.open("rb") as handle:
+            os.fsync(handle.fileno())
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    logger.info("Kariera: saved pre-import snapshot for %s jobs to %s", len(jobs), path)
+    return str(path)
+
+
+def _import_kariera_jobs(limit=None, max_pages=None, snapshot_dir=None):
     if limit is not None and limit < 0 or max_pages is not None and max_pages < 0:
         raise ValueError("Negative import limit")
     if limit == 0 or max_pages == 0:
         return {"processed": 0, "persisted": 0, "skipped": 0}
     seen_pages, seen_jobs, companies = set(), set(), {}
     processed = persisted = skipped = pages = 0
+    snapshots = []
     next_url = START_URL
     with _new_session() as session:
         while next_url:
@@ -1228,6 +1412,7 @@ def _import_kariera_jobs(limit=None, max_pages=None):
             if next_url in seen_pages:
                 raise KarieraReadError("Pagination cycle detected")
             seen_pages.add(next_url)
+            logger.info("Kariera: reading page %s", pages + 1)
             soup, current_url = _get_page(session, next_url)
             job_urls, following_url = _listing(soup, current_url)
             if following_url and all(_job_source_id(url) in seen_jobs for url in job_urls):
@@ -1256,13 +1441,20 @@ def _import_kariera_jobs(limit=None, max_pages=None):
                 job.organization_source_id = organization.source_id if organization is not None else None
                 jobs.append(job)
                 organizations.append(organization)
+            if snapshot_dir is not None and jobs:
+                snapshots.append(_snapshot_batch(jobs, organizations, snapshot_dir))
+            logger.info("Kariera: enriching batch of %s jobs", len(jobs))
             persisted += _persist_batch(jobs, organizations)
             pages += 1
             logger.info("Kariera: page %s, processed=%s, persisted=%s, skipped=%s", pages, processed, persisted, skipped)
             if limit is not None and processed >= limit:
                 break
             next_url = following_url
-    return {"processed": processed, "persisted": persisted, "skipped": skipped}
+    logger.info("Kariera: finished processed=%s, persisted=%s, skipped=%s", processed, persisted, skipped)
+    result = {"processed": processed, "persisted": persisted, "skipped": skipped}
+    if snapshot_dir is not None:
+        result["snapshots"] = snapshots
+    return result
 
 
 def insert_jobs():
