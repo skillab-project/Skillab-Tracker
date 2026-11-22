@@ -1,6 +1,7 @@
 """Kariera translation must complete before any enrichment or writes."""
 import asyncio
 from types import SimpleNamespace
+from urllib.parse import quote_plus
 from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase, TestCase
@@ -47,6 +48,33 @@ class KarieraTranslationTest(SimpleTestCase):
             chunks = list(kariera._translation_chunks(text))
             self.assertEqual("".join(chunks), text)
             self.assertTrue(all(0 < len(chunk) <= 4000 for chunk in chunks))
+
+    def test_unicode_chunks_fit_the_encoded_request_limit_without_truncation(self):
+        for text in ["Ελληνικό κείμενο " * 600, "漢字" * 2500, "😀" * 4000, "a & + % / Ελληνικά 😀 " * 500]:
+            with self.subTest(text=text[:20]):
+                chunks = list(kariera._translation_chunks(text))
+                self.assertEqual("".join(chunks), text)
+                self.assertTrue(all(0 < len(chunk) <= 4000 for chunk in chunks))
+                self.assertTrue(all(len(quote_plus(chunk)) <= 12000 for chunk in chunks))
+
+    def test_unicode_without_spaces_is_split_at_the_encoded_boundary(self):
+        chunks = list(kariera._translation_chunks("α" * 4000))
+        self.assertEqual([len(chunk) for chunk in chunks], [2000, 2000])
+
+    def test_exact_encoded_boundary_is_not_split(self):
+        self.assertEqual(list(kariera._translation_chunks("α" * 2000)), ["α" * 2000])
+
+    def test_leading_space_does_not_create_an_empty_translation_request(self):
+        chunks = list(kariera._translation_chunks(" " + "α" * 4000))
+        self.assertEqual("".join(chunks), " " + "α" * 4000)
+        self.assertTrue(all(chunk.strip() for chunk in chunks))
+
+    def test_unicode_request_chunks_are_sent_in_order(self):
+        self.client.get.side_effect = [result([["First part", "a"]]), result([["Second part", "b"]])]
+        self.assertEqual(kariera.translate_texts_fast(["α" * 4000]), ["First part Second part"])
+        values = [call.kwargs["params"]["q"] for call in self.client.get.call_args_list]
+        self.assertEqual("".join(values), "α" * 4000)
+        self.assertTrue(all(len(quote_plus(value)) <= 12000 for value in values))
 
     def test_chunks_are_translated_in_order(self):
         self.client.get.side_effect = [result([["One", "a"]]), result([["Two", "b"]])]

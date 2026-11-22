@@ -564,7 +564,7 @@ import json
 import gzip
 import os
 import uuid
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote_plus, urljoin, urlsplit
 from curl_cffi import requests as kariera_http
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
@@ -855,6 +855,7 @@ MIN_REQUEST_INTERVAL = 1.0
 SNAPSHOT_ROOT = Path("/kariera-backups")
 TRANSLATION_URL = "https://translate.googleapis.com/translate_a/single"
 TRANSLATION_CHUNK_SIZE = 4000
+TRANSLATION_MAX_ENCODED_SIZE = 12000
 EMPLOYMENT_TYPES = {
     "FULL_TIME": "Full-time",
     "PART_TIME": "Part-time",
@@ -1112,16 +1113,28 @@ def _validate_result_rows(rows, expected, label):
 
 def _translation_chunks(text):
     """Keep every character while bounding each translation request."""
-    while len(text) > TRANSLATION_CHUNK_SIZE:
-        cut = text.rfind(" ", 0, TRANSLATION_CHUNK_SIZE)
-        if cut <= 0:
-            cut = TRANSLATION_CHUNK_SIZE
-        else:
-            cut += 1
+    while text:
+        limit = min(len(text), TRANSLATION_CHUNK_SIZE)
+        # Greek and other Unicode text expands when percent-encoded in a GET
+        # URL. A character limit alone can still exceed the provider's limit.
+        if len(quote_plus(text[:limit])) > TRANSLATION_MAX_ENCODED_SIZE:
+            low, high = 0, limit
+            while low < high:
+                middle = (low + high + 1) // 2
+                if len(quote_plus(text[:middle])) <= TRANSLATION_MAX_ENCODED_SIZE:
+                    low = middle
+                else:
+                    high = middle - 1
+            limit = low
+        if not limit:
+            raise KarieraReadError("Translation request size limit is too small")
+        cut = limit
+        if limit < len(text):
+            boundary = text.rfind(" ", 0, limit)
+            if boundary > 0:
+                cut = boundary + 1
         yield text[:cut]
         text = text[cut:]
-    if text:
-        yield text
 
 
 def translate_texts_fast(texts):
