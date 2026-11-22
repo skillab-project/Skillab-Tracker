@@ -856,6 +856,8 @@ SNAPSHOT_ROOT = Path("/kariera-backups")
 TRANSLATION_URL = "https://translate.googleapis.com/translate_a/single"
 TRANSLATION_CHUNK_SIZE = 4000
 TRANSLATION_MAX_ENCODED_SIZE = 12000
+TRANSLATION_RETRY_BACKOFF = (2, 5)
+TRANSLATION_MAX_RETRY_DELAY = 30
 EMPLOYMENT_TYPES = {
     "FULL_TIME": "Full-time",
     "PART_TIME": "Part-time",
@@ -1137,6 +1139,35 @@ def _translation_chunks(text):
         text = text[cut:]
 
 
+def _translation_response(session, chunk, last_request):
+    attempts = len(TRANSLATION_RETRY_BACKOFF) + 1
+    for attempt in range(attempts):
+        if last_request is not None:
+            pause = MIN_REQUEST_INTERVAL - (time.monotonic() - last_request)
+            if pause > 0:
+                time.sleep(pause)
+        last_request = time.monotonic()
+        response = session.get(
+            TRANSLATION_URL,
+            params={"client": "gtx", "sl": "auto", "tl": "en", "dt": "t", "q": chunk},
+            impersonate="chrome", timeout=REQUEST_TIMEOUT, allow_redirects=False,
+        )
+        if response.status_code not in (500, 502, 503, 504) or attempt == attempts - 1:
+            return response, last_request
+        delay = TRANSLATION_RETRY_BACKOFF[attempt]
+        retry_after = getattr(response, "headers", {}).get("Retry-After")
+        if retry_after is not None:
+            try:
+                delay = max(delay, int(retry_after))
+            except (TypeError, ValueError):
+                return response, last_request
+            if delay > TRANSLATION_MAX_RETRY_DELAY:
+                return response, last_request
+        logger.warning("Kariera: translation HTTP %s, retry %s/%s in %ss", response.status_code, attempt + 1, attempts, delay)
+        time.sleep(delay)
+    raise AssertionError("Unreachable translation retry state")
+
+
 def translate_texts_fast(texts):
     """Kariera-only synchronous translation; never changes the worker's loop."""
     translated = {}
@@ -1148,18 +1179,8 @@ def translate_texts_fast(texts):
                 continue
             parts = []
             for chunk in _translation_chunks(text):
-                if last_request is not None:
-                    pause = MIN_REQUEST_INTERVAL - (time.monotonic() - last_request)
-                    if pause > 0:
-                        time.sleep(pause)
-                last_request = time.monotonic()
                 try:
-                    response = session.get(
-                        TRANSLATION_URL,
-                        params={"client": "gtx", "sl": "auto", "tl": "en", "dt": "t", "q": chunk},
-                        impersonate="chrome", timeout=REQUEST_TIMEOUT,
-                        allow_redirects=False,
-                    )
+                    response, last_request = _translation_response(session, chunk, last_request)
                     if response.status_code != 200:
                         raise KarieraReadError("Kariera translation returned HTTP " + str(response.status_code))
                     data = response.json()
@@ -1172,7 +1193,12 @@ def translate_texts_fast(texts):
                     ):
                         raise ValueError("Invalid translation segments")
                     value = "".join(row[0] for row in segments).strip()
-                    if not value or value == chunk.strip() and re.search(r"[\u0370-\u03ff\u1f00-\u1fff]", chunk):
+                    detected_english = len(data) > 2 and data[2] == "en"
+                    if not value or (
+                        value == chunk.strip()
+                        and re.search(r"[\u0370-\u03ff\u1f00-\u1fff]", chunk)
+                        and not detected_english
+                    ):
                         raise ValueError("Missing translated text")
                 except KarieraReadError:
                     raise
@@ -1221,7 +1247,7 @@ def _persist_batch(jobs, organizations, source=SOURCE):
             jobs[i].title,
             jobs[i].description,
             *(
-                (organizations[i].name, organizations[i].description)
+                ("", organizations[i].description)
                 if organizations[i] is not None
                 else ("", "")
             ),
@@ -1245,7 +1271,6 @@ def _persist_batch(jobs, organizations, source=SOURCE):
         jobs[i].title = job_title
         jobs[i].description = job_description
         if organizations[i] is not None:
-            organizations[i].name = organization_title
             organizations[i].description = organization_description
 
 

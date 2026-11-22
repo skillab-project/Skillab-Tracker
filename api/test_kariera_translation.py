@@ -6,9 +6,9 @@ from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase, TestCase
 
-from api.models import Job, Organization
+from api.models import Job, Organization, EscoSkill, IscoOccupation
 from api.tasks import kariera, _helpers
-from api.test_kariera import record
+from api.test_kariera import record, enrichment, seed_reference, SKILL_ID, OCCUPATION_ID
 
 
 def result(segments=None, status=200):
@@ -88,14 +88,53 @@ class KarieraTranslationTest(SimpleTestCase):
         self.sleep.assert_called_once()
         self.assertAlmostEqual(self.sleep.call_args.args[0], .8)
 
-    def test_provider_errors_are_not_retried(self):
-        for status in [403, 429, 500, 302]:
+    def test_client_errors_and_refusals_are_not_retried(self):
+        for status in [400, 403, 429, 302]:
             with self.subTest(status=status):
                 self.client.get.reset_mock()
                 self.client.get.return_value = result(status=status)
                 with self.assertRaisesRegex(kariera.KarieraReadError, str(status)):
                     kariera.translate_texts_fast(["original"])
                 self.assertEqual(self.client.get.call_count, 1)
+
+    def test_transient_provider_errors_recover_with_bounded_delay(self):
+        with patch.object(kariera, "MIN_REQUEST_INTERVAL", 0):
+            for status in [500, 502, 503, 504]:
+                with self.subTest(status=status):
+                    self.client.get.reset_mock()
+                    self.sleep.reset_mock()
+                    self.client.get.side_effect = [result(status=status), result()]
+                    self.assertEqual(kariera.translate_texts_fast(["original"]), ["English text"])
+                    self.assertEqual(self.client.get.call_count, 2)
+                    self.sleep.assert_called_once_with(2)
+
+    def test_persistent_provider_error_stops_after_three_attempts(self):
+        self.client.get.return_value = result(status=500)
+        with patch.object(kariera, "MIN_REQUEST_INTERVAL", 0):
+            with self.assertRaisesRegex(kariera.KarieraReadError, "500"):
+                kariera.translate_texts_fast(["original"])
+        self.assertEqual(self.client.get.call_count, 3)
+        self.assertEqual([call.args[0] for call in self.sleep.call_args_list], [2, 5])
+
+    def test_retry_respects_short_provider_delay(self):
+        response = result(status=503)
+        response.headers = {"Retry-After": "6"}
+        self.client.get.side_effect = [response, result()]
+        with patch.object(kariera, "MIN_REQUEST_INTERVAL", 0):
+            kariera.translate_texts_fast(["original"])
+        self.sleep.assert_called_once_with(6)
+
+    def test_long_or_unsupported_retry_delay_stops(self):
+        for delay in ["31", "tomorrow"]:
+            with self.subTest(delay=delay):
+                self.client.get.reset_mock()
+                response = result(status=503)
+                response.headers = {"Retry-After": delay}
+                self.client.get.return_value = response
+                with self.assertRaisesRegex(kariera.KarieraReadError, "503"):
+                    kariera.translate_texts_fast(["original"])
+                self.assertEqual(self.client.get.call_count, 1)
+        self.sleep.assert_not_called()
 
     def test_invalid_or_untranslated_response_stops(self):
         for data in [None, {}, [], [None], [[]], [[[None]]], [[[""]]], [[["Ελληνικά"]]]]:
@@ -114,6 +153,17 @@ class KarieraTranslationTest(SimpleTestCase):
         self.client.get.return_value = result([["Software developer", "Software developer"]])
         self.assertEqual(kariera.translate_texts_fast(["Software developer"]), ["Software developer"])
 
+    def test_detected_english_with_greek_letter_can_remain_unchanged(self):
+        text = "Join our HR Τransformation team, supporting workforce-related sustainability activities."
+        self.client.get.return_value = SimpleNamespace(status_code=200, json=lambda: [[[text, text]], None, "en"])
+        self.assertEqual(kariera.translate_texts_fast([text]), [text])
+
+    def test_unchanged_greek_still_stops_when_not_detected_as_english(self):
+        text = "Αναζητούμε υπάλληλο εξυπηρέτησης πελατών."
+        self.client.get.return_value = SimpleNamespace(status_code=200, json=lambda: [[[text, text]], None, "el"])
+        with self.assertRaises(kariera.KarieraReadError):
+            kariera.translate_texts_fast([text])
+
     def test_preserves_default_event_loop_and_shared_translator(self):
         loop = asyncio.get_event_loop()
         shared = _helpers.translator
@@ -123,6 +173,18 @@ class KarieraTranslationTest(SimpleTestCase):
 
 
 class KarieraTranslationPersistenceTest(TestCase):
+    def test_company_brand_names_are_preserved_without_translation(self):
+        seed_reference(EscoSkill, SKILL_ID)
+        seed_reference(IscoOccupation, OCCUPATION_ID)
+        for index, name in enumerate(["JYSK", "ΑΦΟΙ ΠΛΕΣΣΑ ΑΕ"]):
+            with self.subTest(name=name):
+                job, org = record(str(index + 1), "brand-" + str(index))
+                org.name = name
+                with enrichment(), patch.object(kariera, "translate_texts_fast", side_effect=list) as translate:
+                    self.assertEqual(kariera._persist_batch([job], [org]), 1)
+                self.assertEqual(translate.call_args.args[0][2], "")
+                self.assertEqual(Organization.objects.get(source=kariera.SOURCE, source_id=org.source_id).name, name)
+
     def test_translation_failure_preserves_existing_rows(self):
         job, org = record()
         Organization.objects.create(source=kariera.SOURCE, source_id=org.source_id, name="Original company")
