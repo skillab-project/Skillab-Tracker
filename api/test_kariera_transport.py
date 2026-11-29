@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
+from curl_cffi.requests.exceptions import RequestException
 from django.test import SimpleTestCase
 
 from api.tasks import kariera
@@ -119,7 +120,7 @@ class KarieraTransportTest(SimpleTestCase):
                 kariera._get_page(session, kariera.START_URL)
         self.sleep.assert_not_called()
 
-    def test_timeout_closes_transport_without_blind_retries(self):
+    def test_unrelated_timeout_type_is_not_blindly_retried(self):
         underlying = client(TimeoutError("source timeout"))
         self.factory.return_value = underlying
         with kariera._new_session() as session:
@@ -128,6 +129,78 @@ class KarieraTransportTest(SimpleTestCase):
         self.assertIsInstance(error.exception.__cause__, TimeoutError)
         underlying.close.assert_called_once_with()
         underlying.get.assert_called_once()
+        self.sleep.assert_not_called()
+
+    def test_curl_read_timeout_recovers_using_a_fresh_transport(self):
+        timeout = kariera.KarieraTimeout("source timed out", code=28)
+        old, replacement = client(timeout), client(page(), page())
+        self.factory.side_effect = [old, replacement]
+        with kariera._new_session() as session:
+            kariera._get_page(session, kariera.START_URL)
+            kariera._get_page(session, kariera.START_URL)
+            self.assertEqual((session.request_count, session.timeout_count), (3, 1))
+        self.sleep.assert_called_once_with(5)
+        old.close.assert_called_once()
+        replacement.close.assert_called_once()
+        self.assertEqual(replacement.get.call_count, 2)
+        self.assertEqual(old.get.call_args, replacement.get.call_args)
+
+    def test_persistent_curl_timeouts_stop_after_three_attempts(self):
+        errors = [kariera.KarieraTimeout("timeout-" + str(i), code=28) for i in range(3)]
+        clients = [client(error) for error in errors]
+        self.factory.side_effect = clients
+        with kariera._new_session() as session:
+            with self.assertRaises(kariera.KarieraReadError) as raised:
+                kariera._get_page(session, kariera.START_URL)
+            self.assertIs(raised.exception.__cause__, errors[-1])
+            self.assertEqual((session.request_count, session.timeout_count), (3, 3))
+        self.assertEqual(self.sleep.call_args_list, [call(5), call(15)])
+        for transport in clients:
+            transport.get.assert_called_once()
+            transport.close.assert_called_once()
+
+    def test_timeouts_and_challenges_share_one_attempt_budget(self):
+        for responses in [
+            [kariera.KarieraTimeout("timeout", code=28), page(403, challenge=True), page()],
+            [page(403, challenge=True), kariera.KarieraTimeout("timeout", code=28), page()],
+        ]:
+            with self.subTest(responses=responses):
+                self.factory.reset_mock()
+                self.sleep.reset_mock()
+                clients = [client(value) for value in responses]
+                self.factory.side_effect = clients
+                with kariera._new_session() as session:
+                    kariera._get_page(session, kariera.START_URL)
+                    self.assertEqual((session.request_count, session.timeout_count, session.challenge_count), (3, 1, 1))
+                self.assertEqual(self.factory.call_count, 3)
+                self.assertEqual(self.sleep.call_args_list, [call(5), call(15)])
+
+    def test_final_timeout_after_challenge_still_stops_at_three_requests(self):
+        last = kariera.KarieraTimeout("last timeout", code=28)
+        clients = [client(page(403, challenge=True)), client(kariera.KarieraTimeout("timeout", code=28)), client(last)]
+        self.factory.side_effect = clients
+        with kariera._new_session() as session:
+            with self.assertRaises(kariera.KarieraReadError) as raised:
+                kariera._get_page(session, kariera.START_URL)
+            self.assertIs(raised.exception.__cause__, last)
+        self.assertEqual(self.factory.call_count, 3)
+
+    def test_rate_limit_after_timeout_is_not_retried(self):
+        self.factory.side_effect = [client(kariera.KarieraTimeout("timeout", code=28)), client(page(429))]
+        with kariera._new_session() as session:
+            with self.assertRaisesRegex(kariera.KarieraReadError, "HTTP 429"):
+                kariera._get_page(session, kariera.START_URL)
+        self.assertEqual(self.factory.call_count, 2)
+        self.sleep.assert_called_once_with(5)
+
+    def test_other_curl_failures_are_not_retried(self):
+        failure = RequestException("TLS certificate failure", code=60)
+        self.factory.return_value = client(failure)
+        with kariera._new_session() as session:
+            with self.assertRaises(kariera.KarieraReadError) as raised:
+                kariera._get_page(session, kariera.START_URL)
+            self.assertIs(raised.exception.__cause__, failure)
+        self.factory.assert_called_once()
         self.sleep.assert_not_called()
 
     def test_closed_client_cannot_be_reopened(self):

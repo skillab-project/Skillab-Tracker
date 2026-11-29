@@ -566,6 +566,7 @@ import os
 import uuid
 from urllib.parse import quote_plus, urljoin, urlsplit
 from curl_cffi import requests as kariera_http
+from curl_cffi.requests.exceptions import Timeout as KarieraTimeout
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 
@@ -848,8 +849,9 @@ class KarieraReadError(RuntimeError):
 SOURCE = "kariera.gr"
 START_URL = "https://www.kariera.gr/en/jobs"
 REQUEST_TIMEOUT = 30
-MAX_CHALLENGE_ATTEMPTS = 3
-CHALLENGE_BACKOFF = (5, 15)
+# Challenges and read timeouts share one budget per URL.
+MAX_READ_ATTEMPTS = 3
+READ_RETRY_BACKOFF = (5, 15)
 MAX_CHALLENGE_DELAY = 30
 MIN_REQUEST_INTERVAL = 1.0
 SNAPSHOT_ROOT = Path("/kariera-backups")
@@ -879,7 +881,7 @@ def _source_url(value, base=START_URL):
 
 
 class _KarieraSession:
-    """Bound challenge recovery to this source and this import session."""
+    """Bound read recovery to this source and this import session."""
 
     def __init__(self):
         self._client = None
@@ -887,6 +889,7 @@ class _KarieraSession:
         self._last_request = None
         self.request_count = 0
         self.challenge_count = 0
+        self.timeout_count = 0
 
     def __enter__(self):
         return self
@@ -906,7 +909,7 @@ class _KarieraSession:
     def get(self, url, **kwargs):
         if self._closed:
             raise KarieraReadError("Kariera session is closed")
-        for attempt in range(1, MAX_CHALLENGE_ATTEMPTS + 1):
+        for attempt in range(1, MAX_READ_ATTEMPTS + 1):
             if self._last_request is not None:
                 pause = MIN_REQUEST_INTERVAL - (time.monotonic() - self._last_request)
                 if pause > 0:
@@ -915,7 +918,19 @@ class _KarieraSession:
                 self._client = kariera_http.Session()
             self._last_request = time.monotonic()
             self.request_count += 1
-            response = self._client.get(url, **kwargs)
+            try:
+                response = self._client.get(url, **kwargs)
+            except KarieraTimeout:
+                self.timeout_count += 1
+                logger.warning(
+                    "Kariera: read timeout, attempt %s/%s, url=%s",
+                    attempt, MAX_READ_ATTEMPTS, url,
+                )
+                if attempt == MAX_READ_ATTEMPTS:
+                    raise
+                self._drop_client()
+                time.sleep(READ_RETRY_BACKOFF[attempt - 1])
+                continue
             # Retry only an explicit Cloudflare challenge, not a permission
             # refusal, rate limit or arbitrary HTTP error.
             if (
@@ -927,11 +942,11 @@ class _KarieraSession:
             ray = response.headers.get("cf-ray", "unknown")
             logger.warning(
                 "Kariera: Cloudflare challenge HTTP %s, attempt %s/%s, ray=%s",
-                response.status_code, attempt, MAX_CHALLENGE_ATTEMPTS, ray,
+                response.status_code, attempt, MAX_READ_ATTEMPTS, ray,
             )
-            if attempt == MAX_CHALLENGE_ATTEMPTS:
+            if attempt == MAX_READ_ATTEMPTS:
                 return response
-            delay = CHALLENGE_BACKOFF[attempt - 1]
+            delay = READ_RETRY_BACKOFF[attempt - 1]
             retry_after = response.headers.get("Retry-After")
             if retry_after is not None:
                 # Do not retry sooner than requested. An unsupported date or a
@@ -1500,6 +1515,7 @@ def insert_jobs():
         _import_kariera_jobs()
     except Exception:
         logger.exception("Kariera: import failed")
+        raise
     finally:
         try:
             from api.tasks import lesjeudis

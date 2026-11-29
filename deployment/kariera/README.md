@@ -1,8 +1,9 @@
 # Kariera queue release
 
 This change is confined to the Kariera importer. It follows public HTML pagination,
-uses structured job data, and retries explicit Cloudflare challenges at most three
-times with fresh connections and delays. A plain access refusal or rate limit stops
+uses structured job data, and retries explicit Cloudflare challenges and curl read
+timeouts with fresh connections and delays. Both share a maximum of three requests
+per URL, with five- and fifteen-second backoffs. A plain access refusal or rate limit stops
 the import. Continued access to an external site cannot be guaranteed.
 
 Kariera uses a private, synchronous translation client. It preserves input order,
@@ -41,6 +42,9 @@ directory at `/kariera-backups` on the queue. Submit exactly one saved Django Q
 task to `api.tasks.kariera._import_kariera_jobs` with `limit=10` and
 `snapshot_dir="/kariera-backups"`. This private function runs only Kariera; the
 scheduled `insert_jobs` function retains the existing LesJeudis continuation.
+An exhausted Kariera read failure is re-raised after that continuation, so Django Q
+records failure instead of a misleading success. Verify `max_attempts=1` before
+deployment to avoid automatically repeating the whole combined task.
 
 The snapshot saves old values and relations only for the selected jobs and
 companies, and aborts the manual import if backup creation fails or a selected

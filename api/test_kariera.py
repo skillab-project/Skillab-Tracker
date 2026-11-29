@@ -195,7 +195,12 @@ class KarieraPageTest(SimpleTestCase):
                     patch.object(lesjeudis, "insert_jobs") as les,
                     patch.object(kariera.logger, "exception"),
                 ):
-                    kariera.insert_jobs()
+                    if error is None:
+                        kariera.insert_jobs()
+                    else:
+                        with self.assertRaises(RuntimeError) as raised:
+                            kariera.insert_jobs()
+                        self.assertIs(raised.exception, error)
                 les.assert_called_once_with()
 
     def test_changing_tokens_cannot_keep_reimporting_the_same_jobs(self):
