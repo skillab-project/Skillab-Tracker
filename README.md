@@ -79,3 +79,20 @@ chmod +x restore.sh
 ```
 
 <!-- Test change after handover, 3 Nov 2026 -->
+
+
+## Data, secrets and licence
+
+This repository contains **code only**. The datasets the tracker collects
+(job postings, profiles, courses, projects, publications) are **not
+distributed** with it: they live in the PostgreSQL database and in the
+`deployment/imports/` folder of a deployment, both of which are excluded from
+version control. Several upstream sources (EURES, OJA, Revelio) are subject to
+their own access conditions and must be obtained from the respective providers.
+
+No credentials are stored in the repository. Copy `.env.example.dev` to
+`.env` and fill in your own database, API and service settings; certificates
+go in `deployment/web_server/` and are git-ignored.
+
+Copyright © 2024–2026 Aristotle University of Thessaloniki. Released under the
+Eclipse Public License 2.0 (see `LICENSE`).
